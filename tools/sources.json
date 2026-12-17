@@ -1,0 +1,32 @@
+[
+  {
+    "type": "core",
+    "url": "https://github.com/shinchiro/mpv-winbuild-cmake/releases/download/20261210/mpv-x86_64-v3-20261210-git-afd386480c.7z",
+    "sha256": "4d6d4285def350cd7bb1a9172e6350eebfbe5753ff424252e0a21126da6507f8"
+  },
+  {
+    "type": "ui",
+    "url": "https://github.com/tomasklaen/uosc/releases/download/5.13.0/uosc.zip",
+    "sha256": "4be9da3289285300fa374496c3f1bfd7bb20ac08e890d25bd5a06b28eebe4882"
+  },
+  {
+    "type": "preview",
+    "url": "https://raw.githubusercontent.com/po5/thumbfast/330d25ff55c749046051370a2afe5cd045e8f9fe/thumbfast.lua",
+    "sha256": "ff7ce48f324044af84d3e351bdba3b26507260d0057368e532175db142b99d99"
+  },
+  {
+    "type": "shader",
+    "url": "https://github.com/igv/FSRCNN-TensorFlow/releases/download/1.1/FSRCNNX_x2_16-0-4-1.glsl",
+    "sha256": "d5a24a271e5d9a3f7f7a053b150c460a44c25b3cf7f770857d57cc3a2e1c9965"
+  },
+  {
+    "type": "shader",
+    "url": "https://raw.githubusercontent.com/bjin/mpv-prescalers/b3f0a59d68f33b7162051ea5970a5169558f0ea2/nnedi3-nns32-win8x4.hook",
+    "sha256": "a0d5e3a82394715c3961598ea90f62518959ec3f836e7ba62558a3196ef1bb0b"
+  },
+  {
+    "type": "anime",
+    "url": "https://github.com/bloc97/Anime4K/releases/download/v4.0.1/Anime4K_v4.0.zip",
+    "sha256": "139cd282086457c5adc79caf7b75b8b825091d71c9b54958c18745fea62d7ed7"
+  }
+]

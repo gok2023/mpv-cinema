@@ -1,0 +1,24 @@
+# Only project-owned source files belong in the public repository.
+/*
+!/.gitignore
+!/.gitattributes
+!/README.md
+!/AGENTS.md
+!/tools/
+/tools/*
+!/tools/install.ps1
+!/tools/sources.json
+!/portable_config/
+/portable_config/*
+!/portable_config/mpv.conf
+!/portable_config/input.conf
+!/portable_config/scripts/
+/portable_config/scripts/*
+!/portable_config/scripts/cinema.lua
+!/portable_config/script-opts/
+/portable_config/script-opts/*
+!/portable_config/script-opts/uosc.conf
+!/portable_config/script-opts/thumbfast.conf
+!/docs/
+/docs/*
+!/docs/menu.png
