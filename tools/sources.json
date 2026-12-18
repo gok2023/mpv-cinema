@@ -28,5 +28,70 @@
     "type": "anime",
     "url": "https://github.com/bloc97/Anime4K/releases/download/v4.0.1/Anime4K_v4.0.zip",
     "sha256": "139cd282086457c5adc79caf7b75b8b825091d71c9b54958c18745fea62d7ed7"
+  },
+  {
+    "type": "shader",
+    "url": "https://raw.githubusercontent.com/bjin/mpv-prescalers/b3f0a59d68f33b7162051ea5970a5169558f0ea2/nnedi3-nns128-win8x4.hook",
+    "sha256": "aecaf97f3546208beef703be6d659c78160bf88d02d55991548c3f236889f24e"
+  },
+  {
+    "type": "shader",
+    "url": "https://raw.githubusercontent.com/bjin/mpv-prescalers/b3f0a59d68f33b7162051ea5970a5169558f0ea2/nnedi3-nns64-win8x4.hook",
+    "sha256": "ad6b260942aef9489a389ae19ba8067930e8d26c63a82fb6e23901f570da9329"
+  },
+  {
+    "type": "shader",
+    "url": "https://raw.githubusercontent.com/hooke007/mpv_PlayKit/a2f81bc123d6fe773c2bda12e06d01879600f63e/portable_config/shaders/CfL/KrigBilateral.glsl",
+    "sha256": "dced7aef1966c5efc40bc4d103c75fcb4114188a68c84f4c981f82ff8b01ef54"
+  },
+  {
+    "type": "shader",
+    "url": "https://raw.githubusercontent.com/hooke007/mpv_PlayKit/a2f81bc123d6fe773c2bda12e06d01879600f63e/portable_config/shaders/CfL/CfL_Prediction_Lite.glsl",
+    "sha256": "0d3eb31ae56db26f12a640f687d81d335d6c41da7764a67350d2d8d9b4bb44a4"
+  },
+  {
+    "type": "shader",
+    "url": "https://raw.githubusercontent.com/hooke007/mpv_PlayKit/a2f81bc123d6fe773c2bda12e06d01879600f63e/portable_config/shaders/QCOM/QCOM_SGEDS_ms_RT.glsl",
+    "sha256": "ac2fe3458bd9524a9842c0983e292439ffa23f594f51b6eee0edeb4174adbf63"
+  },
+  {
+    "type": "shader",
+    "url": "https://raw.githubusercontent.com/hooke007/mpv_PlayKit/a2f81bc123d6fe773c2bda12e06d01879600f63e/portable_config/shaders/SSim/kSSIM_dscale_md.glsl",
+    "sha256": "37f6166339df289378f1db37dea0db436c8883c793e60c82de76b6dd41ff4382"
+  },
+  {
+    "type": "shader",
+    "url": "https://raw.githubusercontent.com/hooke007/mpv_PlayKit/a2f81bc123d6fe773c2bda12e06d01879600f63e/portable_config/shaders/CfL/CfL_Prediction_RT.glsl",
+    "sha256": "8a3bca456ced964ad3f98e704c261d4c941dde7044d38a9b95da533d562e91cb"
+  },
+  {
+    "type": "ai-rife",
+    "url": "https://github.com/the-database/mpv-AnimeJaNai/releases/download/3.13.0/component-rife.7z",
+    "sha256": "9db22144e4ca1a60695dfdf34205e5773b6461481e006f1401860deb5d2b8c88"
+  },
+  {
+    "type": "ai-span",
+    "url": "https://github.com/the-database/mpv-AnimeJaNai/releases/download/3.13.0/mpv-upscale-2x_animejanai-full-package-3.13.0.7z.001",
+    "sha256": "0bb6d838d6800c76972315797fb4527a8cf59985f1325ba0ee1141a0127635be"
+  },
+  {
+    "type": "ai-python",
+    "url": "https://www.python.org/ftp/python/3.14.11/python-3.14.11-embed-amd64.zip",
+    "sha256": "52b9775fe08eb7344068fb2ea161482cd78fdccbbe921603271cd60aaaec5964"
+  },
+  {
+    "type": "ai-vs",
+    "url": "https://github.com/vapoursynth/vapoursynth/releases/download/R79/VapourSynth64-Portable-R79.zip",
+    "sha256": "625b3410d903943107291592e90d6f521f829ebb8291d952ee91b8d674bbb153"
+  },
+  {
+    "type": "ai-trt",
+    "url": "https://github.com/AmusementClub/vs-mlrt/releases/download/v15.16/vsmlrt-windows-x64-tensorrt.v15.16.7z.001",
+    "sha256": "9fe674f62b9d33a369e7bd6584052986af4c81b12a82b75e5d82aad7c06733cb"
+  },
+  {
+    "type": "ai-part",
+    "url": "https://github.com/AmusementClub/vs-mlrt/releases/download/v15.16/vsmlrt-windows-x64-tensorrt.v15.16.7z.002",
+    "sha256": "387b295726bd159f5b4965d0ee8d55bb377f1d8a2add7f623324c60cece44a16"
   }
 ]

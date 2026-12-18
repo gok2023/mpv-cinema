@@ -1,52 +1,52 @@
 # mpv Cinema
 
-面向 Windows 4K 显示器的便携 mpv 配置。可独立打开视频，也可由 [Lllllvlv](https://github.com/gok2023/Lllllvlv) 经 JSON IPC 管理播放。
+适用于 Windows 和 4K 屏幕的便携 mpv。可以独立开片，也可以交给 [Lllllvlv](https://github.com/gok2023/Lllllvlv) 管理播放进度、字幕和队列。
 
-**初次使用保持自动匹配即可。** 播放时按 `P` 选择画质，按 `F9` 确认实际启用的处理。想和原片比较时按 `F2`，再按 `F1` 恢复自动。
+**看电影和剧集按 F3，看动漫按 F4。** 每次换片、切全屏或调整窗口时，播放器会重新计算实际画面需要的缩放、色度重建和去色带强度。F9 显示正在生效的处理，再按一次关闭。
 
-![画质与动态菜单](docs/menu.png)
+![画质与动态菜单的实机画面](docs/menu.png)
 
-## 开始播放
+## 打开播放器
 
-已有完整便携目录时，直接运行目录根部的 `mpv.exe`。在 Lllllvlv 的「设置 → 播放器」中，重新扫描并选择 **mpv**。如果目录不在扫描范围内，点 **mpv** 那行的文件夹图标，指定 `mpv.exe`。选择内置类型即可获得 IPC，普通自定义 URL 启动方式没有完整的队列与进度控制。
+目录中已有 `mpv.exe` 和 `portable_config` 时，直接播放即可。在 Lllllvlv 的「设置 → 播放器」中点「重新扫描」，选择内置的 **mpv**。若未自动找到，点该行文件夹图标并指定这个目录里的 `mpv.exe`。内置类型支持双向 IPC 和队列控制。
 
-### 从仓库重建
+| 常用键 | 功能 |
+| --- | --- |
+| P | 打开画质与动态菜单。也可以点控制栏里的调节图标 |
+| F3 | 真人自动，区分高清电影、压缩网剧、低分辨率、高帧率和隔行源 |
+| F4 | 动漫自动，区分干净线条和需要柔和修复的片源 |
+| F1 | 恢复按标题或类型标签识别。缺少明确动画标记时走真人规则 |
+| F2 | 本集原片对照，关闭额外增强、时域混合及去色带，保留必要的缩放和色彩管理 |
+| F9 | 开关播放信息。暂停时可查看，连播时会更新 |
 
-需要支持 x86-64-v3 的处理器、Windows 64 位、D3D11、PowerShell 和 [7-Zip](https://www.7-zip.org/)。在空目录的父目录运行以下命令。
+F1、F3、F4 会记住最后一次选择。初次使用默认按标签识别。偏好文件 `portable_config/cinema-mode.txt` 只含一个模式名。手动滤镜和补帧不会带到下一集。
 
-```powershell
-git clone https://github.com/gok2023/mpv-cinema.git
-Set-Location mpv-cinema
-.\tools\install.ps1
-.\mpv.exe
-```
+## 画质选择
 
-7-Zip 安装在其他位置时，用 `-SevenZip` 传入 `7z.exe` 的完整路径。下载也可以通过 GitHub 的 Code → Download ZIP 完成，解压后在项目根目录执行安装脚本。
+- **原生 4K HDR10** 在 BT.2020 / PQ 输出可用时向系统提交片源的静态 HDR 元数据。保持影片帧率，关闭附加超分、去色带、锐化、AI 插帧和动态增亮。使用 HDR 屏幕时请确认 Windows 已为正在看片的屏幕开启 HDR。
+- **1080p 真人 SDR** 放大到 4K 时，高清片源优先 NNEDI3 和 CfL。低码率或较低分辨率片源可改用 FSRCNNX。只有符合条件的 8 位压缩源会自动轻度去色带。
+- **动漫 SDR** 大幅放大时优先 Anime4K。压缩明显或分辨率很低时先限制亮边，再柔和修复。不会自动改变原作的运动节奏。
+- **小窗口、高帧率和隔行画面** 分开处理。缩小时使用 Hermite，合适的 SDR 缩小场景再用 kSSIM。缩放依据实际视频区域计算，宽银幕黑边不会算入目标高度。
 
-安装程序从[版本清单](tools/sources.json)列出的上游下载，每个文件都要通过 SHA-256 校验。它只部署运行文件，不注册文件关联，不写系统 PATH。配置、缓存和截图都放在 `portable_config` 下。关闭这个版本的 mpv 后，可以用 `git pull --ff-only` 更新，再执行 `.\tools\install.ps1`。保留已有个人修改，先处理 Git 提示的本地差异。
+F9 同时列出片源和输出。HDR 桌面上，SDR 片源也可能输出 PQ。可通过「画质匹配」确认实际生效的模式。GPU 耗时只统计渲染器的绘制阶段，独立视频处理器和模型的开销应结合掉帧与音画偏差判断。
 
-## 根据画面选择处理
+![播放信息面板的实机画面](docs/monitor.webp)
 
-| 快捷键 | 模式 | 适合的画面 |
-| --- | --- | --- |
-| F1 | 自动匹配 | 按源分辨率、实际放大倍率、帧率、色域和明确的动漫标记选择 |
-| F2 | 原片 | 使用 mpv 的高质量缩放，关闭额外超分。保留色彩管理 |
-| F3 | 电影 | NNEDI3 放大，适合 1080p 真人电影及高质量剧集 |
-| F4 | 动漫 | Anime4K CNN x2 L，保留线条，优先试这一档 |
-| F5 | 线条修复 | 限制边缘亮斑、柔和修复、CNN x2 M 放大。适合偏软的动画 |
-| F6 | 网剧 | FSRCNNX x2 16，适合低分辨率或压缩片源 |
-| F7 | NVIDIA 视频超分 | 通过 D3D11 视频处理器请求 RTX VSR，需兼容显卡、驱动和原生 D3D11 硬解 |
-| F8 | 平滑动态 | 切换显示同步与时域混合。默认关闭，适合试看片中缓慢横移的镜头 |
-| F9 | 播放信息 | 查看当前模式、输入与输出、解码器、音频、丢帧、缓冲 |
-| F10 | 轻度去色带 | 仅当前文件生效。天空或暗面出现色阶时打开，胶片颗粒明显时慎用 |
+## 可选增强
 
-**自动匹配的边界**
+| 快捷键 | 适用条件与效果 |
+| --- | --- |
+| F8 | 开关显示同步与 `oversample` 时域混合，减轻部分横移抖动 |
+| Ctrl+F8 | 本集开关 RIFE 两倍补帧。23.976 fps 会输出约 47.952 fps。需要本地 AI 组件 |
+| Ctrl+F4 | 本集开关 AnimeJaNai HD 3.1。适合 1280×720 动漫放大，先输出 2560×1440，再匹配窗口。需要本地 AI 组件 |
+| Ctrl+F3 | 色度重建可选自动、CfL、KrigBilateral、CfL Lite 或内置 EWA |
+| F5 / F6 | 在符合放大条件时指定 Anime4K 柔和修复或 FSRCNNX 细节放大 |
+| F7 | 向兼容 NVIDIA 驱动请求 RTX 视频超分，需原生 D3D11 硬解和足够的放大倍率 |
+| Ctrl+F7 | 本集切换 RTX 视频 HDR，只对适合的 BT.709 SDR 片源和 PQ 输出可用 |
+| F10 / Ctrl+F10 | 切换本集轻度去色带 / 恢复自动 |
+| Ctrl+D | 本集切换自动反交错与关闭 |
 
-- HDR、BT.2020、超过 1920×1080 的片源和实际放大不足 1.45 倍的画面使用基础渲染。手动选中的超分会等到适用的画面再生效。一个时刻只启用一组超分。
-- 自动模式下，超过 32 fps 时保留基础渲染。符合放大条件时，标题或类型含“动漫”“番剧”或独立单词 Anime 时使用 F4，其他 720p 及以下使用 F6，常见 1080p 使用 F3。代理链接通常没有内容分类，未标注的番剧按一次 F4 即可沿用到本次队列结束。
-- 全屏、缩放和换集时重新判断。正常原速播放中连续两个采样区间都出现明显掉帧时，退回基础渲染。手动再选一次可以重试。显卡驱动更新后着色器首次编译可能引入短暂停顿。
-- 默认保留影片的帧率、颗粒和色彩。F8 使用 mpv 的 `display-resample` 和 `oversample`，没有运行运动估计模型。F2 只切换缩放，F8 和 F10 可以独立关闭。
-- 由 Windows 管理 HDR 开关，播放器不切换系统刷新率。HDR 桌面上播放 SDR 时，F9 可能同时显示 SDR 输入与 PQ 输出，这是针对显示目标的色彩转换。没有全局强制 SDR 增亮、固定亮度上限或叠加锐化。显示屏的硬件能力仍决定最终表现。
+RIFE 和 AnimeJaNai 限原速、20 至 25.1 fps 的逐行 BT.709 有限范围 4∶2∶0 SDR。RIFE 支持宽 1280 或 1920 像素的常见 16∶9 与宽银幕片源。菜单只显示本机和当前素材都支持的 AI 选项。两种推理互斥，开启时停用其他重型增强。换集会退出，倍速也会退出。补帧可能在快切、遮挡、硬字幕和动画抽帧处产生伪影，片源默认保留原帧率。
 
 ## 控制与字幕
 
@@ -64,13 +64,29 @@ Set-Location mpv-cinema
 | Ctrl+P / Alt+P | 含字幕截图 / 仅视频截图，保存在 `portable_config/screenshots` |
 | I / Q | 详细统计 / 退出 |
 
-保留 ASS 排版和特效。普通文本字幕优先中文。图像字幕、带固定位置的特效字幕不一定响应字号或位置调节。
+保留 ASS 排版和特效。轨道未指定时优先匹配中文字幕。图像字幕、带固定位置的特效字幕不一定响应字号或位置调节。
 
 Lllllvlv 负责全屏启动、轨道参数、续播、连播和观看进度。播放器不写观看历史，不自动扫描同目录，也不在选集菜单中提供删除或重排。未打开且没有标题的代理地址用队列序号显示。进度条预览由 thumbfast 在悬停时启动，会发起额外的媒体读取，空闲 12 秒后释放进程。网络存储响应较慢时，可在 [thumbfast.conf](portable_config/script-opts/thumbfast.conf) 中将 `network` 改为 `no`。
 
-## 维护与参考
+## 从源码重建
 
-- [mpv 渲染与色彩管理](https://mpv.io/manual/master/#options-target-colorspace-hint) · [Windows 构建来源](https://mpv.io/installation/) · [shinchiro](https://github.com/shinchiro/mpv-winbuild-cmake)
-- [uosc](https://github.com/tomasklaen/uosc) 提供中文界面与菜单，[thumbfast](https://github.com/po5/thumbfast) 提供预览。
-- [NNEDI3](https://github.com/bjin/mpv-prescalers) · [FSRCNNX](https://github.com/igv/FSRCNN-TensorFlow) · [Anime4K](https://github.com/bloc97/Anime4K) 提供可选着色器。第三方组件由安装脚本从原项目获取，各自适用上游许可证。
-- 配置组织、自动切换与菜单设计参考了 [mpv_PlayKit](https://github.com/hooke007/mpv_PlayKit)、[dyphire](https://github.com/dyphire/mpv-config)、[akFace](https://github.com/akFace/mpv.config)、[mpv-Yaozhi](https://github.com/Yaozhil/mpv-Yaozhi) 和 [Nawid3333](https://github.com/Nawid3333/mpv-config)。本项目的[播放脚本](portable_config/scripts/cinema.lua)独立维护。
+需要支持 x86-64-v3 的处理器、64 位 Windows、D3D11、PowerShell 和 [7-Zip](https://www.7-zip.org/)。基础版包括播放器、中文 uosc、缩略图预览、自动分档和着色器。
+
+```powershell
+git clone https://github.com/gok2023/mpv-cinema.git
+Set-Location mpv-cinema
+.\tools\install.ps1
+.\mpv.exe
+```
+
+需要 RIFE 和 AnimeJaNai 时，关闭此目录下的 mpv，再运行以下命令。已部署好 AI 的电脑日常使用时无需重复安装。
+
+```powershell
+.\tools\install.ps1 -WithAI
+```
+
+可选组件针对 NVIDIA CUDA 和 TensorRT。请预留约 12 GB 临时空间。安装器会额外下载约 3.45 GB 数据并在本机编译三个引擎，耗时取决于显卡。更换 GPU 或升级驱动后遇到推理失败，可重新执行带 `-WithAI` 的安装命令。请在目标机器上生成引擎。
+
+依赖来自[固定版本清单](tools/sources.json)，使用 SHA-256 校验。可用 `-SevenZip` 指定其他位置的 `7z.exe`。安装不注册全局滤镜，不改系统 Python、文件关联或 PATH。下载缓存在 `.work`，完成安装后可清理。更新前检查本地修改，执行 `git pull --ff-only`，再按需要运行安装脚本。
+
+更多细节见[画质决策、性能实测和上游参考](docs/rendering.md)。第三方组件由安装脚本下载，各自适用上游许可证。

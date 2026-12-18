@@ -1,6 +1,9 @@
 #Requires -Version 5.1
 [CmdletBinding()]
-param([string]$SevenZip = "$env:ProgramFiles\7-Zip\7z.exe")
+param(
+    [string]$SevenZip = "$env:ProgramFiles\7-Zip\7z.exe",
+    [switch]$WithAI
+)
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -15,6 +18,7 @@ if (Get-Process mpv -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $
 if (!(Test-Path -LiteralPath (Join-Path $config 'mpv.conf'))) { throw 'Checkout incomplete.' }
 $null = New-Item -ItemType Directory -Force -Path $cache, $shaders, (Join-Path $config 'screenshots')
 $assets = Get-Content (Join-Path $PSScriptRoot 'sources.json') -Raw | ConvertFrom-Json
+if (!$WithAI) { $assets = $assets | Where-Object { $_.type -notlike 'ai-*' } }
 function Get-AssetPath($asset) {
     Join-Path $cache ('get-' + [IO.Path]::GetFileName(([uri]$asset.url).AbsolutePath))
 }
@@ -60,7 +64,12 @@ try {
     }
     Copy-Item -Path "$stage\ui\fonts\*" -Destination "$config\fonts" -Force
     Copy-Item -LiteralPath "$stage\ui\scripts\uosc" -Destination "$config\scripts" -Recurse -Exclude 'ziggy-linux','ziggy-darwin' -Force
-    foreach ($file in @('Anime4K_Upscale_CNN_x2_L.glsl','Anime4K_Clamp_Highlights.glsl','Anime4K_Restore_CNN_Soft_M.glsl','Anime4K_Upscale_CNN_x2_M.glsl')) {
+    foreach ($file in @(
+        'Anime4K_Clamp_Highlights.glsl',
+        'Anime4K_Restore_CNN_Soft_M.glsl', 'Anime4K_Restore_CNN_Soft_VL.glsl',
+        'Anime4K_Upscale_CNN_x2_M.glsl', 'Anime4K_Upscale_CNN_x2_L.glsl',
+        'Anime4K_Upscale_CNN_x2_VL.glsl', 'Anime4K_Upscale_CNN_x2_UL.glsl'
+    )) {
         Copy-Item -LiteralPath "$stage\anime\$file" -Destination $shaders -Force
     }
     foreach ($asset in $assets) {
@@ -69,6 +78,13 @@ try {
         if ($asset.type -eq 'shader') {
             Copy-Item -LiteralPath $file -Destination (Join-Path $shaders ([IO.Path]::GetFileName(([uri]$asset.url).AbsolutePath))) -Force
         }
+    }
+    if ($WithAI) {
+        $archives = @{}
+        foreach ($asset in $assets) {
+            if ($asset.type -like 'ai-*') { $archives[$asset.type] = Get-AssetPath $asset }
+        }
+        & "$PSScriptRoot\prepare-ai.ps1" -SevenZip $SevenZip -Stage $stage -Config $config -Archives $archives
     }
     Write-Host "Ready: $binary"
 } finally {

@@ -7,11 +7,18 @@
 !/tools/
 /tools/*
 !/tools/install.ps1
+!/tools/prepare-ai.ps1
 !/tools/sources.json
 !/portable_config/
 /portable_config/*
 !/portable_config/mpv.conf
 !/portable_config/input.conf
+!/portable_config/cinema/
+/portable_config/cinema/*
+!/portable_config/cinema/renderer.lua
+!/portable_config/cinema/hud.lua
+!/portable_config/cinema/infer.vpy
+!/portable_config/cinema/inference.lua
 !/portable_config/scripts/
 /portable_config/scripts/*
 !/portable_config/scripts/cinema.lua
@@ -22,3 +29,5 @@
 !/docs/
 /docs/*
 !/docs/menu.png
+!/docs/monitor.webp
+!/docs/rendering.md
