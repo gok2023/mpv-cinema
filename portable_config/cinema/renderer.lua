@@ -1,44 +1,77 @@
--- Classify the decoded picture, not the output of our own D3D11 video processor.
+-- Determine every choice from the decoded input. The output of a filter must
+-- never become the source of the next decision (especially RIFE and VPP).
 local mp = require 'mp'
 local function get(key, default) return mp.get_property_native(key, default) end
 local function positive(x, fallback) return x and x > 0 and x or fallback end
 
-local function marked_anime()
-    local title = (mp.get_property('media-title', '') .. ' ' .. mp.get_property('metadata/genre', '')):lower()
-    return title:find('动漫') or title:find('番剧') or title:find('动画')
-        or title:find('%f[%a]anime%f[%A]') or title:find('%f[%a]animation%f[%A]')
+local function identify(track)
+    -- Only return flags. The caller's media URL and titles never enter user-data.
+    local title = mp.get_property('media-title', '')
+    if title:find('://',1,true) then title = '' end
+    local filename = mp.get_property('filename', '')
+    local path = mp.get_property('path', '')
+    local bd = path:match('^bd://') or path:match('^bluray://')
+    if path:find('://', 1, true) then filename = '' end
+    local tags = (title .. ' ' .. filename .. ' ' .. (track.title or '') .. ' '
+        .. mp.get_property('metadata/title', '') .. ' ' .. mp.get_property('metadata/genre', '')):lower()
+    local anime = tags:find('动漫') or tags:find('番剧') or tags:find('动画') or tags:find('動畫')
+        or tags:find('新番') or tags:find('アニメ') or tags:find('%f[%a]anime%f[%A]')
+        or tags:find('%f[%a]animation%f[%A]') or tags:find('%f[%a]subsplease%f[%A]')
+        or tags:find('喵萌奶茶屋') or tags:find('桜都字幕组') or tags:find('桜都字幕組')
+    local disc = bd or filename:lower():match('%.m2ts$') or filename:lower():match('%.mpls$')
+        or tags:find('bdmv') or tags:find('原盘') or tags:find('原盤')
+        or tags:find('%f[%a]remux%f[%A]') or tags:find('bdremux')
+    -- BluRay can describe a re-encode. An explicit low stream rate wins over
+    -- release tags. MPEG-TS alone can just as easily be a television stream.
+    return not not anime, not not disc, not not tags:find('blu[ ._%-]?ray')
 end
 
--- Read the declared stream average when possible. The entire file size is
--- only an upper bound (audio, attachments and other tracks are included).
--- Never treat a dark scene's momentary bitrate as a source-quality change.
-local function classify(w, h, fps, fmt)
+local function classify(w, h, fps, fmt, track, disc, bdtag)
     local eight = fmt == 'nv12' or fmt == 'nv21' or fmt:match('^yuvj?420p$') ~= nil
-    local track = get('current-tracks/video', {})
     local bits = tonumber(track['demux-bitrate']) or 0
+    local meta = track.metadata or {}
+    if bits <= 0 then bits = tonumber(meta.BPS or meta['BPS-eng'] or meta.bps) or 0 end
+    local from_track = bits > 0
     local duration, size = get('duration', 0), get('file-size', 0)
-    if bits <= 0 and duration >= 5 and size > 0 then bits = size * 8 / duration end
+    if not from_track and duration >= 5 and size > 0 then bits = size * 8 / duration end
     local codec = (track.codec or get('video-format') or ''):lower()
     local factor = ({av1=0.55, hevc=0.65, vp9=0.72, mpeg2video=1.5})[codec] or 1
-    if not eight or bits <= 0 or fps < 10 or fps > 65 or h < 360 or h > 1080 or w > 1920 then
-        return 'unknown', bits
+    local fullhd = (w >= 1856 and w <= 1920 and h >= 680 and h <= 1088)
+        or (h == 1080 and w >= 1280 and w <= 1920)
+    local quality, kind = 'unknown', '规格匹配'
+    local scale = math.sqrt(w * h / (1920 * 1080) * math.max(10, fps) / 24)
+    local reference = 3000000 * factor * scale
+    if bits > 0 and fps >= 10 and fps <= 65 and h >= 360 and h <= 1088 and w <= 1920 then
+        quality = 'normal'
+        if eight and bits < reference then quality = bits < reference*0.55 and 'very-low' or 'low' end
     end
-    local reference = 3000000 * factor * math.sqrt((w*h)/(1920*1080) * fps/24)
-    if bits < reference * 0.55 then return 'very-low', bits end
-    if bits < reference then return 'low', bits end
-    return 'normal', bits
+    local low = quality == 'low' or quality == 'very-low'
+    -- A file-wide average includes lossless audio. Treat it as weaker evidence.
+    local high = bits > 0 and bits >= (from_track and 12000000 or 16000000) * factor * scale
+    local preserve = fullhd and not low and (disc or bdtag or high or bits <= 0 or not eight)
+    if low then kind = '低码率'
+    elseif fullhd and disc then kind = '蓝光标记'
+    elseif fullhd and high then kind = '高码率高清'
+    elseif fullhd and bdtag then kind = '蓝光来源'
+    elseif fullhd and not eight then kind = '高清保真'
+    elseif fullhd and bits <= 0 then kind = '高清 · 码率未知'
+    elseif fullhd then kind = '常规高清'
+    elseif w > 1920 or h > 1088 then kind = '高分辨率'
+    elseif w <= 1280 and h <= 720 then kind = '中低分辨率' end
+    return quality, bits, bits <= 0 and 'none' or (from_track and 'track' or 'file'), preserve, kind, fullhd
 end
 
-local function make(v, settings)
-    local selected, tier = settings.mode, settings.tier
-    local forced_deband = settings.deband
-    local interlaced = get('video-frame-info/interlaced', false)
+local function make(v, s)
+    local selected, tier, sr = s.mode, s.tier, s.sr
+    local deint_active = get('deinterlace-active', false)
+    local interlaced = deint_active or get('video-frame-info/interlaced', false)
     local osd = get('osd-dimensions', {})
     local outw = (osd.w or 0) - (osd.ml or 0) - (osd.mr or 0)
     local outh = (osd.h or 0) - (osd.mt or 0) - (osd.mb or 0)
     local w, h = positive(v['crop-w'], v.w), positive(v['crop-h'], v.h)
     if not w or not h or math.min(outw, outh, w, h) <= 0 then return end
-    local rotated = ((v.rotate or 0) + get('video-rotate', 0)) % 180 ~= 0
+    -- video-params already includes the user rotation override.
+    local rotated = (v.rotate or 0) % 180 ~= 0
     local x, y = outw / w, outh / h
     if rotated then x, y = outw / h, outh / w end
     local r, largest = math.min(x, y), math.max(x, y)
@@ -48,131 +81,149 @@ local function make(v, settings)
     local fmt = v['hw-pixelformat'] or v.pixelformat or ''
     local subsampled = fmt == 'nv12' or fmt == 'nv21' or fmt:match('^p0[01]')
         or fmt:find('420') or fmt:find('422') or fmt:match('^p2[012]')
-    local hdr = v.gamma == 'pq' or v.gamma == 'hlg' or v['dolby-vision']
+    local track = get('current-tracks/video', {})
+    local dv = v.colormatrix == 'dolbyvision' or (tonumber(track['dolby-vision-profile']) or 0) > 0
+    local hdr = v.gamma == 'pq' or v.gamma == 'hlg' or dv
         or v.primaries == 'bt.2020' or v.primaries == 'display-p3' or v.primaries == 'dci-p3'
-    local fps = get('container-fps', 0)
-    local deint = interlaced and get('deinterlace') ~= false
-    local rate = fps * (deint and 2 or 1) * get('speed', 1)
-    local auto = selected == 'auto' or selected == 'anime' or selected == 'film'
-    local anime = selected == 'anime' or (selected == 'auto' and not not marked_anime())
-    local quality, avg = classify(w, h, fps, fmt)
+    local fps, speed = get('container-fps', 0), get('speed', 1)
+    local deint = deint_active or (interlaced and get('deinterlace') ~= false)
+    local rate = fps * (deint and 2 or 1) * speed
+    local marker, disc, bdtag = identify(track)
+    local anime = selected == 'anime' or (selected == 'auto' and marker)
+    local quality, avg, origin, preserve, kind, fullhd = classify(w, h, fps, fmt, track, disc, bdtag)
     local compressed = quality == 'low' or quality == 'very-low'
     local p = {
-        auto=auto, content=anime and '动漫' or '真人', quality=quality, average=avg,
+        marked=marker, content=anime and '动漫' or '真人', quality=quality, average=avg,
+        origin=origin, preserve=preserve, source=kind, fullhd=fullhd, sr=sr, motion=s.motion,
         selected=selected, active='clean', phase=phase, ratio=r, x=x, y=y, tier=tier,
-        width=outw, height=outh, files={}, reason='', rate=rate, interlaced=interlaced,
-        deband=forced_deband == true, auto_deband=false, chroma=subsampled and 'EWA Lanczos' or '无需重建',
+        width=outw, height=outh, files={}, reason='', rate=rate, fps=fps, interlaced=interlaced,
+        deband=false, auto_deband=false, chroma=subsampled and 'EWA Lanczos' or '无需重建',
         scaler=native and '原生像素' or (down and 'Hermite' or 'EWA LanczosSharp')
     }
     local function file(name) p.files[#p.files+1] = name end
-    local function basic(text)
-        p.reason = text
-        return p
-    end
-
+    local function basic(text) p.reason = text return p end
     if hdr then
-        p.protected, p.deband = true, false
-        -- Only request source metadata for a PQ -> PQ chain on an HDR output.
-        -- Leave HLG, Dolby Vision and SDR displays to the standard color manager.
-        p.source_hdr = v.gamma == 'pq' and v.primaries == 'bt.2020' and not v['dolby-vision']
+        p.protected = true
+        p.source_hdr = v.gamma == 'pq' and v.primaries == 'bt.2020' and not dv
             and get('video-target-params/gamma') == 'pq' and get('video-target-params/primaries') == 'bt.2020'
-        return basic(p.source_hdr and 'HDR10 · 源元数据' or 'HDR / 广色域保护')
+        p.source = dv and 'Dolby Vision' or (v.gamma == 'hlg' and 'HLG'
+            or (v.gamma == 'pq' and v.primaries == 'bt.2020' and 'HDR10' or 'HDR / 广色域'))
+        return basic(p.source_hdr and 'HDR10 · 源元数据' or (p.source .. ' 保护'))
     end
-    if tier >= 2 then
-        p.deband = false
-        return basic('负载保护 · 基础缩放')
+    if rotated or v.colormatrix == 'rgb' or fmt:find('rgb') or fmt:find('gbr') or track.image then
+        p.format_lock = true
+        return basic('保留源格式')
     end
-    if rotated or v.colormatrix == 'rgb' or fmt:find('rgb') or fmt:find('gbr')
-        or get('current-tracks/video/image') then return basic('保留源格式') end
-
-    local large = w > 1920 or h > 1080
-    local light = rate > 32 or tier > 0 or deint or rate < 10
+    local large = w > 1920 or h > 1088
     local twice = up and r >= 1.45 and not large
-    -- Opt-in, prebuilt paths. No extra neural scaler on interpolated frames.
-    local compatible = not interlaced and v.gamma == 'bt.1886' and v.primaries == 'bt.709'
-        and v.colormatrix == 'bt.709' and v.colorlevels == 'limited'
-        and (fmt == 'yuv420p' or fmt == 'nv12' or fmt == 'p010' or fmt == 'yuv420p10')
-        and w == v.w and h == v.h and w % 2 == 0 and h % 2 == 0
-        and get('speed', 1) == 1 and fps >= 20 and fps <= 25.1 and not large
-    if compatible and (w == 1920 or w == 1280) and h >= w / 2.8 and h <= w * 9/16 then
-        p.rife_key = w == 1920 and 'hd' or 'sd'
-        p.can_span = w == 1280 and h == 720 and twice
-        if settings.ai == 'rife' or (settings.ai == 'span' and p.can_span) then
-            p.ai, p.active, p.auto, p.deband = settings.ai, settings.ai, false, false
-            if p.ai == 'span' then
-                p.engine, p.chroma = 'span', '4:4:4 · 10 bit'
-                p.scaler = 'SPAN ×2' .. (r > 2.001 and ' + EWA' or (r < 1.999 and ' + Hermite' or ''))
-                return basic('AnimeJaNai 3.1')
-            end
-            p.engine, p.rate = p.rife_key, rate * 2
-            return basic(w == 1920 and 'RIFE 4.6 ×2' or 'RIFE 4.15 Lite ×2')
-        end
-    end
-    -- RTX Video HDR is an explicit, per-item creative effect. It has a
-    -- separate RGB10 output path and never feeds SDR luma/chroma shaders.
+    p.enlarge = twice and not interlaced and rate >= 10 and rate <= 65
+    p.available_rtx = p.enlarge and get('hwdec-current') == 'd3d11va'
     p.hdr_available = not interlaced and v.gamma == 'bt.1886' and v.primaries == 'bt.709'
         and get('hwdec-current') == 'd3d11va' and get('video-target-params/gamma') == 'pq'
-    if settings.rtx_hdr and p.hdr_available then
-        p.deband = false
-        p.active, p.chroma = 'rtxhdr', 'D3D11 视频处理器'
-        p.vpp = 'nvidia-true-hdr=yes'
-        if twice then
-            p.vpp = 'scale=2:scaling-mode=nvidia:' .. p.vpp
-            p.scaler = 'RTX VSR ×2'
+
+    if interlaced then p.ai_limit = '隔行片源先做反交错'
+    elseif speed ~= 1 then p.ai_limit = '恢复原速后可用'
+    elseif fps < 20 or fps > 25.1 then p.ai_limit = '适用于 20 至 25 fps 的电影与动画'
+    elseif v.gamma ~= 'bt.1886' or v.primaries ~= 'bt.709' or v.colormatrix ~= 'bt.709'
+        or v.colorlevels ~= 'limited' then p.ai_limit = '需要 BT.709 有限范围 SDR'
+    elseif fmt ~= 'yuv420p' and fmt ~= 'nv12' and fmt ~= 'p010' and fmt ~= 'yuv420p10' then
+        p.ai_limit = '需要 4∶2∶0 片源'
+    elseif (w ~= 1920 and w ~= 1280) or h < w/2.8 or h > w*9/16 or w ~= v.w or h ~= v.h or h%2 ~= 0 then
+        p.ai_limit = '适用于 720p 或 1080p 宽银幕'
+    else
+        p.rife_key = w == 1920 and 'hd' or 'sd'
+        p.can_span = w == 1280 and h == 720 and twice
+    end
+    if s.compare then p.compare=true return basic('原片对照') end
+    if tier >= 2 then return basic('负载保护 · 基础缩放') end
+    local want_rife = s.motion == 'rife' or s.motion == 'queue'
+    local rife = want_rife and p.rife_key and s.ready[p.rife_key] and not s.block
+    if rife then
+        p.ai, p.engine, rate = 'rife', p.rife_key, rate * 2
+        p.rate, p.model = rate, w == 1920 and 'RIFE 4.6' or 'RIFE 4.15 Lite'
+    end
+    p.smooth = s.motion == 'mix' and tier == 0 and not interlaced and rate >= 10 and rate <= 65
+    if not rife and tier == 0 and not s.block then
+        if sr == 'span' and p.can_span and s.ready.span then
+            p.ai, p.engine, p.active, p.chroma = 'span', 'span', 'span', '4∶4∶4 · 10 bit'
+            p.scaler = 'SPAN ×2' .. (r > 2.001 and ' + EWA' or (r < 1.999 and ' + Hermite' or ''))
+            return basic('AnimeJaNai 3.1')
         end
-        return basic('RTX 视频 HDR')
+        if s.rtx_hdr and p.hdr_available then
+            p.active, p.chroma = 'rtxhdr', 'D3D11 视频处理器'
+            p.vpp = 'nvidia-true-hdr=yes'
+            if twice and sr ~= 'off' then
+                p.vpp = 'scale=2:scaling-mode=nvidia:' .. p.vpp
+                p.scaler = 'RTX VSR ×2'
+            end
+            return basic('RTX 视频 HDR')
+        end
+        if sr == 'rtx' and p.available_rtx then
+            p.active, p.scaler, p.chroma = 'rtx', 'RTX VSR ×2', 'D3D11 视频处理器'
+            p.vpp = 'scale=2:scaling-mode=nvidia'
+            return basic('RTX 视频超分')
+        end
     end
-    if selected == 'clean' then
-        p.deband = forced_deband == true
-        return basic('原片对照')
-    end
-    -- A higher compression ratio justifies a gentle, reversible correction.
-    -- Preserve grain on higher-rate and 10-bit sources. Avoid extra work at 1:1.
-    if forced_deband == nil and auto and tier == 0 and compressed and not deint
-        and up and rate <= 32 then
+
+    -- The two decisions are independent. Motion can cap the spatial budget,
+    -- but never changes the user's preferred scaler or content selection.
+    local light = rate > 32 or tier > 0 or deint or rate < 10
+    -- Switching luma upscaling off must not also change automatic debanding
+    -- and chroma reconstruction. Work out their normal route independently.
+    local route = sr == 'off' and (s.restore_sr or 'auto') or sr
+    local auto = route == 'auto' or route == 'span' or route == 'rtx'
+    local id = 'clean'
+    if not rife and tier == 0 and s.deband ~= nil then p.deband = s.deband end
+    if not rife and s.deband == nil and auto and tier == 0 and compressed
+        and not interlaced and up and rate >= 10 and rate <= 32 then
         p.deband, p.auto_deband = true, true
         p.band = anime and (quality == 'very-low' and 'animation-low' or 'animation') or 'live'
     end
-    local manual = not auto
-    local id = 'clean'
-    if twice and not interlaced and rate >= 10 and rate <= 65 then
-        if manual then id = selected
-        elseif rate <= 32 then
-            if anime then
-                id = (compressed or h <= 576) and 'lines' or 'anime'
-            elseif compressed or (w <= 1280 and h <= 720) then id = 'web'
-            else id = 'film' end
-        end
+    if p.enlarge then
+        if rife then
+            if tier == 0 then
+                if not anime then id = 'lite'
+                elseif w <= 1280 and not compressed then id = 'art'
+                else id = 'anime' end
+            end
+        elseif tier == 1 then
+            if anime then id = preserve and 'lite' or 'anime'
+            else id = fullhd and rate <= 32 and not compressed and 'film' or 'lite' end
+        elseif not auto then id = route
+        elseif rate > 32 then
+            id = anime and not preserve and 'anime' or 'lite'
+        elseif anime then
+            if preserve then id = 'art'
+            elseif compressed or h <= 576 then id = 'lines'
+            else id = 'anime' end
+        elseif compressed or (w <= 1280 and h <= 720) then id = 'web'
+        else id = 'film' end
     end
-    if tier > 0 and id == 'web' then id = 'clean' end
-    if tier > 0 and id == 'lines' then id = 'anime' end
-    if tier > 0 and id == 'rtx' then id = 'clean' end
-    p.can_boost = auto and tier == 0 and rate > 25.1 and rate <= 32
-        and (id == 'film' or id == 'anime') and not settings.boost
-    local top = rate > 0 and (rate <= 25.1 or settings.boost)
-    if id == 'rtx' then
-        if get('hwdec-current') ~= 'd3d11va' then return basic('RTX 需原生 D3D11 硬解') end
-        p.active, p.scaler = 'rtx', 'RTX VSR ×2'
-        p.reason, p.vpp = 'NVIDIA 视频处理器', 'scale=2:scaling-mode=nvidia'
-        return p
-    end
-
-    -- Keep the hook order LUMA -> CHROMA -> MAIN -> POSTKERNEL. A single
-    -- luma prescaler is enough, even when libplacebo must finish the resize.
+    local prefer_cfl = id == 'film' or id == 'web'
+    if sr == 'off' then id = 'clean' end
+    p.can_boost = sr == 'auto' and tier == 0 and rate > 25.1 and rate <= 32
+        and not p.smooth and not rife and (id == 'film' or id == 'anime') and not s.boost
+    local top = rate > 0 and (rate <= 25.1 or s.boost)
+    -- LUMA precedes CHROMA. MAIN hooks consume the combined image.
     if id == 'film' then
-        local n = (tier > 0 or rate > 32) and 32 or (top and 128 or 64)
+        local n = tier > 0 and 32 or (top and 128 or 64)
         file(('nnedi3-nns%d-win8x4.hook'):format(n))
-        p.scaler, p.reason = 'NNEDI3 · ' .. n, '高清细节'
+        p.scaler, p.reason = 'NNEDI3 · ' .. n, preserve and '高清保真' or '高清细节'
     elseif id == 'web' then
         file('FSRCNNX_x2_16-0-4-1.glsl')
-        p.scaler = 'FSRCNNX · 16'
-        p.reason = compressed and '低码率放大' or '细节放大'
+        p.scaler, p.reason = 'FSRCNNX · 16', compressed and '低码率放大' or '细节放大'
+    elseif id == 'art' then
+        file('ArtCNN_C4F16.glsl')
+        p.scaler, p.reason = 'ArtCNN · C4F16', '中性放大'
+    elseif id == 'lite' then
+        file('ravu-lite-ar-r3.hook')
+        p.scaler, p.reason = 'RAVU Lite · R3', '轻量放大'
     end
     if subsampled and rate <= 65 and w <= 4096 and h <= 2304 then
-        local method = settings.chroma
-        if tier > 0 or (light and method == 'auto') then method = 'lite'
+        local method = s.chroma
+        if tier > 0 or rife or (light and method == 'auto') then method = 'lite'
         elseif method == 'auto' then
-            method = (id == 'film' or id == 'web') and 'cfl' or 'krig'
+            method = prefer_cfl and 'cfl' or 'krig'
         end
         if method == 'lite' then
             file('CfL_Prediction_Lite.glsl')
@@ -199,23 +250,25 @@ local function make(v, settings)
         if down and largest <= 0.95 and not light and w <= 4096 and h <= 2304 then
             file('kSSIM_dscale_md.glsl')
             id, p.scaler = 'ssim', 'Hermite + kSSIM'
-        elseif up and r >= 1.08 and rate <= 65 and tier == 0 then
-            file('QCOM_SGEDS_ms_RT.glsl')
-            id, p.scaler = 'edge', 'EWA + SGEDS'
         elseif #p.files > 0 then id = 'chroma' end
         if deint then p.reason = '隔行转逐行'
-        elseif rate > 32 then p.reason = '高帧率'
         elseif down then p.reason = '窗口缩小'
         elseif native then p.reason = '原生分辨率'
-        elseif large then p.reason = '高分辨率'
+        elseif sr == 'off' then p.reason = '仅基础放大'
+        elseif rate > 32 then p.reason = '高帧率'
         else p.reason = '匹配显示区域' end
-        if manual then p.reason = '待用 · ' .. p.reason end
+    end
+    p.spatial = id
+    if sr ~= 'auto' and sr ~= 'off' and sr ~= id then p.waiting_sr = true end
+    if rife then
+        p.active, p.reason = 'rife', p.model .. ' ×2'
+    else
+        p.active = id
     end
     if tier > 0 then p.reason = '负载保护 · 轻量' end
-    if settings.boost and tier == 0 and rate > 25.1 and (id == 'film' or id == 'anime') then
+    if s.boost and tier == 0 and rate > 25.1 and rate <= 32 and (id == 'film' or id == 'anime') then
         p.reason = '余量充足 · 已升档'
     end
-    p.active = id
     return p
 end
 

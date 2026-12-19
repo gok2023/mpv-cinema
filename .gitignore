@@ -16,6 +16,9 @@
 !/portable_config/cinema/
 /portable_config/cinema/*
 !/portable_config/cinema/renderer.lua
+!/portable_config/cinema/panel.lua
+!/portable_config/cinema/board.lua
+!/portable_config/cinema/guard.lua
 !/portable_config/cinema/hud.lua
 !/portable_config/cinema/infer.vpy
 !/portable_config/cinema/inference.lua
@@ -31,3 +34,7 @@
 !/docs/menu.png
 !/docs/monitor.webp
 !/docs/rendering.md
+!/docs/research.md
+!/docs/picture.webp
+!/docs/sr-off.webp
+!/docs/sr-on.webp

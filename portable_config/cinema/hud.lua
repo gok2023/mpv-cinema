@@ -85,15 +85,16 @@ local function draw()
     local ao = get('current-ao', '')
     local deint = p.interlaced and (get('deinterlace') == false and '隔行' or '反交错') or '逐行'
     local motion = p.smooth and '动态平滑' or '原始帧率'
+    if deint == '反交错' then motion = rate(fps_out > 0 and fps_out or p.rate, ' fps') end
     if p.ai == 'rife' then
         motion = fps_out > fps * 1.7 and rate(fps_out, ' fps') or '补帧启动中'
     end
     local band = p.auto_deband and '自动去色带' or (p.deband and '轻去色带' or '去色带关')
-    local badge = p.protected and '保护' or (p.active == 'rtxhdr' and '本集'
-        or (p.auto and (p.content .. '自动') or '手动'))
+    local badge = p.protected and '保护' or (p.compare and '对照' or
+        ((p.selected=='auto' and '自动 · ' or '指定 · ') .. p.content))
 
-    box(-1, -1, 572, 740, 21, 'B6A393', '94')
-    box(0, 0, 570, 738, 20, '21150E', '0B')
+    box(-1, -1, 572, 782, 21, 'B6A393', '94')
+    box(0, 0, 570, 780, 20, '21150E', '0B')
     for i, n in ipairs({13,23,32,20}) do box(31+(i-1)*9, 57-n, 6, n, 3, gold) end
     text(82, 42, '播放信息', 30, ink, true)
     box(429, 24, 52, 36, 8, '4A3A30')
@@ -111,36 +112,45 @@ local function draw()
 
     text(30, 253, '画质匹配', 24, gold, true)
     right(253, badge .. '  ·  ' .. p.reason, 21, p.tier > 0 and warn or muted)
+    local source = p.source
+    if p.protected then
+        source = p.source_hdr and 'BT.2020 / PQ   →   BT.2020 / PQ' or (color(v) .. '  →  ' .. color(target))
+    elseif p.average > 0 then
+        local via = p.origin == 'track' and '视频轨' or '整片估算'
+        source = ('%s   ·   %s %.1f Mb/s'):format(source,via,p.average/1e6)
+    end
+    row(296, p.protected and '色彩路径' or '片源判断', source)
     local zoom = p.phase == '点对点' and '1:1' or ('%.2f×'):format(p.ratio)
-    row(296, '缩放', p.phase .. ' ' .. zoom .. '   ·   ' .. p.scaler)
+    local scale_label = ({on='超分开启',off='超分关闭',waiting='超分待用'})[p.sr_state] or '缩放'
+    row(338, scale_label, p.phase .. ' ' .. zoom .. '   ·   ' .. p.scaler)
     if p.source_hdr then
         local function level(k)
             local x = target[k]
             return x and x > 0 and ('%.0f'):format(x) or '—'
         end
-        row(336, '输出元数据', ('母版 %s   ·   CLL %s   ·   FALL %s'):format(
+        row(378, '输出元数据', ('母版 %s   ·   CLL %s   ·   FALL %s'):format(
             level('max-luma'), level('max-cll'), level('max-fall')))
-        row(376, '处理', compact(pix, 12) .. '   ·   ' .. deint .. '   ·   ' .. motion)
+        row(418, '处理', compact(pix, 12) .. '   ·   ' .. deint .. '   ·   ' .. motion)
     else
-        row(336, '色度', compact(pix, 13) .. '   ·   ' .. p.chroma)
-        row(376, '处理', deint .. '   ·   ' .. motion .. '   ·   ' .. band)
+        row(378, '色度', compact(pix, 13) .. '   ·   ' .. p.chroma)
+        row(418, '处理', deint .. '   ·   ' .. motion .. '   ·   ' .. band)
     end
-    box(30, 407, 510, 1, 0, '554136')
-    row(443, '解码', compact(vid, 10) .. '   ·   ' .. compact(hw, 16))
-    if bitrate > 0 then right(443, ('%.1f Mb/s'):format(bitrate/1e6), 20, muted) end
+    box(30, 449, 510, 1, 0, '554136')
+    row(485, '解码', compact(vid, 10) .. '   ·   ' .. compact(hw, 16))
+    if bitrate > 0 then right(485, ('%.1f Mb/s'):format(bitrate/1e6), 20, muted) end
     local tone = passes:match('([%w%.%-]+) tone map')
     local target_fmt = (target.pixelformat or '—'):upper()
-    row(483, '输出', ('%s   ·   %s   ·   %s'):format(get('current-vo', '—'),
+    row(525, '输出', ('%s   ·   %s   ·   %s'):format(get('current-vo', '—'),
         (get('current-gpu-context') or '—'):upper(), target_fmt))
-    if tone then right(483, tone, 20, muted) end
-    row(523, '音频', ao == '' and '—' or ('%s   ·   %d 声道   ·   %g kHz   ·   %s'):format(
+    if tone then right(525, tone, 20, muted) end
+    row(565, '音频', ao == '' and '—' or ('%s   ·   %d 声道   ·   %g kHz   ·   %s'):format(
         compact(audio_fmt, 9), audio['channel-count'] or 0, (audio.samplerate or 0)/1000, ao:upper()))
 
-    box(30, 554, 510, 1, 0, '554136')
-    text(30, 589, p.ai and '渲染 · 不含推理' or (p.vpp and '渲染 · 不含 VPP' or 'GPU 新帧耗时'), 23, gold, true)
-    right(589, valid and ('%.1f / %.1f ms'):format(ms, budget) or '等待采样', 24, valid and tint or muted, true)
-    box(30, 617, 510, 7, 3, '554136')
-    if valid then box(30, 617, math.max(7, 510*math.min(1, ratio)), 7, 3, tint) end
+    box(30, 596, 510, 1, 0, '554136')
+    text(30, 631, p.ai and '渲染 · 不含推理' or (p.vpp and '渲染 · 不含 VPP' or 'GPU 新帧耗时'), 23, gold, true)
+    right(631, valid and ('%.1f / %.1f ms'):format(ms, budget) or '等待采样', 24, valid and tint or muted, true)
+    box(30, 659, 510, 7, 3, '554136')
+    if valid then box(30, 659, math.max(7, 510*math.min(1, ratio)), 7, 3, tint) end
     local sync = get('avsync')
     if sync and math.abs(sync) < 0.0005 then sync = 0 end
     local cache = get('demuxer-cache-duration')
@@ -152,8 +162,8 @@ local function draw()
     }
     for i, metric in ipairs(metrics) do
         local x = 30 + (i-1)*135
-        text(x, 660, metric[1], 21, muted)
-        text(x, 696, metric[2], 27, ink, true, 4, 'Segoe UI')
+        text(x, 702, metric[1], 21, muted)
+        text(x, 738, metric[2], 27, ink, true, 4, 'Segoe UI')
     end
     overlay.data = a.text
     overlay:update()

@@ -51,11 +51,6 @@
   },
   {
     "type": "shader",
-    "url": "https://raw.githubusercontent.com/hooke007/mpv_PlayKit/a2f81bc123d6fe773c2bda12e06d01879600f63e/portable_config/shaders/QCOM/QCOM_SGEDS_ms_RT.glsl",
-    "sha256": "ac2fe3458bd9524a9842c0983e292439ffa23f594f51b6eee0edeb4174adbf63"
-  },
-  {
-    "type": "shader",
     "url": "https://raw.githubusercontent.com/hooke007/mpv_PlayKit/a2f81bc123d6fe773c2bda12e06d01879600f63e/portable_config/shaders/SSim/kSSIM_dscale_md.glsl",
     "sha256": "37f6166339df289378f1db37dea0db436c8883c793e60c82de76b6dd41ff4382"
   },
@@ -63,6 +58,16 @@
     "type": "shader",
     "url": "https://raw.githubusercontent.com/hooke007/mpv_PlayKit/a2f81bc123d6fe773c2bda12e06d01879600f63e/portable_config/shaders/CfL/CfL_Prediction_RT.glsl",
     "sha256": "8a3bca456ced964ad3f98e704c261d4c941dde7044d38a9b95da533d562e91cb"
+  },
+  {
+    "type": "shader",
+    "url": "https://raw.githubusercontent.com/Artoriuz/ArtCNN/0837e5326e710f49e2ab0a8d995da0708047442e/GLSL/ArtCNN_C4F16.glsl",
+    "sha256": "03d0b3d31cb82c898a94a46663021a3e8f02c5a21d69c5cfdf0208de4bfd453e"
+  },
+  {
+    "type": "shader",
+    "url": "https://raw.githubusercontent.com/bjin/mpv-prescalers/b3f0a59d68f33b7162051ea5970a5169558f0ea2/ravu-lite-ar-r3.hook",
+    "sha256": "6225c2362567f818cf6e67e66cd7125a32ec0ea727285643b1e5a377387c5b5f"
   },
   {
     "type": "ai-rife",
