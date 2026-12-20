@@ -65,7 +65,7 @@ try {
     Copy-Item -Path "$stage\ui\fonts\*" -Destination "$config\fonts" -Force
     Copy-Item -LiteralPath "$stage\ui\scripts\uosc" -Destination "$config\scripts" -Recurse -Exclude 'ziggy-linux','ziggy-darwin' -Force
     foreach ($file in @(
-        'Anime4K_Clamp_Highlights.glsl',
+        'Anime4K_Clamp_Highlights.glsl', 'Anime4K_Upscale_Denoise_CNN_x2_VL.glsl',
         'Anime4K_Restore_CNN_Soft_M.glsl', 'Anime4K_Restore_CNN_Soft_VL.glsl',
         'Anime4K_Upscale_CNN_x2_M.glsl', 'Anime4K_Upscale_CNN_x2_L.glsl',
         'Anime4K_Upscale_CNN_x2_VL.glsl', 'Anime4K_Upscale_CNN_x2_UL.glsl'

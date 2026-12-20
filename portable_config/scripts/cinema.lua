@@ -14,7 +14,7 @@ local initial_deint = get('deinterlace', 'auto')
 local ready = {hd=ai.available('hd'), sd=ai.available('sd'), span=ai.available('span')}
 local function fresh(mode, queue)
     return {mode=mode or 'auto', sr='auto', motion=queue and 'queue' or 'original',
-        tier=0, boost=false, chroma='auto', ready=ready}
+        tier=0, boost=false, repair='auto', chroma='auto', ready=ready}
 end
 local s = fresh()
 local function reset_load()
@@ -32,8 +32,7 @@ local function set_mix(on)
 end
 
 local bands = {
-    default = {1,32,16,12}, live = {1,24,14,8},
-    animation = {1,28,16,6}, ['animation-low'] = {2,32,18,8},
+    default = {1,32,16,12}, live = {1,20,12,3}, sd = {1,20,12,4}, animation = {1,28,16,6},
 }
 local source_mode = false
 local function color_policy(p)
@@ -55,13 +54,27 @@ local function color_policy(p)
     end
 end
 
+-- Set just our shader's parameter, keeping any user parameters intact.
+local texture_key = 'repair/preserve_texture'
+local original_texture = get('glsl-shader-opts', {})[texture_key]
+local function set_texture(p)
+    local options = get('glsl-shader-opts', {})
+    local value = p.repair and (p.keep_texture and '1' or '0') or original_texture
+    if options[texture_key] == value then return end
+    options[texture_key] = value
+    if next(options) then mp.set_property_native('glsl-shader-opts', options)
+    else mp.set_property('glsl-shader-opts', '') end
+end
+
 local function apply(p)
     local same_ai = p.ai and plan and p.ai == plan.ai and p.engine == plan.engine
     if not same_ai then ai.stop() end
     color_policy(p)
+    if p.repair or (plan and plan.repair) then set_texture(p) end
     local paths = {}
     for _, file in ipairs(p.files) do
-        local path = mp.command_native({'expand-path', '~~/shaders/' .. file})
+        local dir = file == 'repair.glsl' and '~~/cinema/' or '~~/shaders/'
+        local path = mp.command_native({'expand-path', dir .. file})
         if not utils.file_info(path) then return '缺少着色器 · 已回退' end
         paths[#paths+1] = path
     end
@@ -109,7 +122,7 @@ local function scale_status(p)
     local vpp = p.vpp and p.vpp:find('scaling-mode=nvidia',1,true)
     if extra or vpp or p.active == 'span' then return 'on',p.scaler end
     if p.tier > 0 then return 'waiting',p.reason end
-    if p.interlaced then return 'waiting','隔行片源跳过额外放大' end
+    if p.interlaced and p.field_note and not p.field_sr then return 'waiting',p.field_note end
     if p.phase == '点对点' then return 'waiting','当前为原始尺寸，无需放大' end
     if p.phase == '缩小' then return 'waiting','画面正在缩小，无需放大' end
     if p.ratio < 1.45 then return 'waiting',('当前 %.2f×，放大至少 1.45× 后生效'):format(p.ratio) end
@@ -160,6 +173,11 @@ settle = watch_load({
     confirmed = ai.confirmed,
     lower = function(p, invalid)
         s.boost, s.no_raise = false, true
+        if p.boosted then
+            refresh()
+            say('自动','已恢复稳定档',plan.scaler)
+            return
+        end
         if invalid then
             s.block, s.tier = '推理未生效 · 已回退', 1
         elseif p.ai == 'rife' and p.tier == 0 and p.spatial ~= 'chroma' and p.spatial ~= 'clean' then
@@ -174,8 +192,8 @@ settle = watch_load({
         refresh()
         say('自动', plan.reason, (plan.ai == 'rife' and '保留补帧  ·  ' or '') .. plan.scaler)
     end,
-    raise = function()
-        s.boost, s.no_raise = true, true
+    raise = function(level)
+        s.boost, s.no_raise = level, true
         refresh()
     end
 })
@@ -195,6 +213,24 @@ for _, prop in ipairs({'osd-dimensions', 'hwdec-current', 'container-fps', 'vide
     mp.observe_property(prop, 'native', schedule)
 end
 mp.observe_property('video-frame-info/interlaced', 'bool', schedule)
+-- After a seek or a runtime toggle the output estimate may contain old frames.
+-- Only re-evaluate when a double-rate result has actually appeared or vanished.
+local misses = 0
+mp.add_periodic_timer(0.5,function()
+    if not loaded or not plan or not plan.deint or plan.protected or plan.format_lock
+        or plan.fps <= 0 or get('seeking') or get('paused-for-cache') then
+        misses = 0
+        return
+    end
+    local ratio = get('estimated-vf-fps',0)/plan.fps
+    if ratio >= 1.75 and ratio <= 2.25 then
+        misses = 0
+        if not plan.fields then refresh() end
+    elseif plan.fields and ratio > 0 and not get('pause') then
+        misses = misses+1
+        if misses >= 3 then misses=0 refresh() end
+    else misses = 0 end
+end)
 mp.register_event('playback-restart', schedule)
 -- One unobtrusive keyboard hint per fresh player window. Do not compete with
 -- a user action, a paused frame, native HDR, or a later episode's subtitles.
@@ -234,7 +270,7 @@ end)
 
 local categories = {film='真人', anime='动漫', auto='自动识别'}
 local scales = {auto='自动匹配', off='关闭额外放大', art='ArtCNN', lines='Anime4K 柔和修复',
-    web='FSRCNNX', rtx='RTX 视频超分', span='AnimeJaNai'}
+    film='NNEDI3', web='FSRCNNX', rtx='RTX 视频超分', span='AnimeJaNai'}
 local chromas = {auto='自动匹配', cfl='CfL Prediction', krig='KrigBilateral', lite='CfL Lite', native='EWA Lanczos'}
 local motions = {original='原始帧率', mix='时域混合', rife='AI 补帧 ×2', queue='本次连播 · 智能补帧'}
 local function actual()
@@ -302,6 +338,19 @@ local function unavailable(detail)
     say('提示','当前设置保持不变',detail)
     return false
 end
+local function compared(p)
+    local parts = {}
+    if p.sr_state == 'on' then parts[#parts+1] = p.scaler
+    elseif p.spatial == 'ssim' then parts[#parts+1] = 'kSSIM' end
+    if p.repair then parts[#parts+1] = '修复' end
+    if p.deband then parts[#parts+1] = '去色带' end
+    if p.ai == 'rife' then parts[#parts+1] = '补帧' end
+    if p.smooth then parts[#parts+1] = '时域混合' end
+    if p.active == 'rtxhdr' then parts[#parts+1] = 'RTX HDR' end
+    if #parts == 0 and #p.files > 0 then return '仅暂停 ' .. p.chroma .. ' 色度重建' end
+    if #parts == 0 then return '当前没有附加处理，画面相同' end
+    return '暂停 ' .. table.concat(parts, ' / ')
+end
 local function act(action, value)
     dismiss_tip()
     if action == 'info' then
@@ -322,11 +371,12 @@ local function act(action, value)
         return unavailable(plan.reason)
     end
     if action == 'compare' then
+        local detail = compared(plan)
         s.compare = not s.compare
         settle()
         refresh()
-        say('F2',s.compare and '原片对照已开启' or '原片对照已关闭',
-            s.compare and '再按 F2 恢复  ·  保留必要缩放' or actual(),s.compare and 'on' or 'off')
+        say('F2',s.compare and '原片对照 · 再按恢复' or '已恢复画质处理',
+            s.compare and detail or actual(),s.compare and 'on' or 'off')
     elseif action == 'reset' then
         s = fresh(s.mode)
         mp.set_property_native('deinterlace', initial_deint)
@@ -348,7 +398,11 @@ local function act(action, value)
                 if not plan.can_span then return reject('需要 1280 × 720 逐行 SDR 并放大至少 1.45 倍') end
                 if not ready.span then return reject('未安装 AnimeJaNai 推理组件') end
             end
-            if not plan.enlarge then return reject('需要放大至少 1.45 倍的高清或标清逐行片源') end
+            local post = plan.field_request and value == 'web'
+            if plan.interlaced and not post then
+                return reject(plan.field_request and '反交错后可用自动超分或 F6' or plan.field_note or plan.sr_detail)
+            end
+            if not plan.enlarge and not post then return reject('需要放大至少 1.45 倍的高清或标清逐行片源') end
             if value == 'rtx' and not plan.available_rtx then return reject('RTX 超分需要原生 D3D11 硬解') end
         end
         if value == 'off' and s.sr ~= 'off' then s.restore_sr = s.sr end
@@ -375,7 +429,19 @@ local function act(action, value)
     elseif action == 'deint' then
         mp.set_property('deinterlace', get('deinterlace') == false and 'auto' or 'no')
         local off = get('deinterlace') == false
-        apply_choice('隔行',off and '反交错已关闭' or '自动反交错已开启',off and 'off' or 'on')
+        apply_choice()
+        local note = off and '隔行视频可能出现梳齿' or
+            (plan.interlaced and '确认场率后自动匹配超分' or '逐行画面保持原样')
+        say('隔行',off and '反交错已关闭' or '自动反交错已开启',note,off and 'off' or 'on')
+    elseif action == 'repair' then
+        if not plan.repairable then return unavailable('适用于常规帧率的 8 位逐行 SDR') end
+        if value ~= 'auto' and value ~= 'off' and value ~= 'on' then return end
+        s.repair = value
+        apply_choice()
+        local detail = plan.repair and '按区域减弱噪点与块边界' or '保留源纹理'
+        local title = value=='auto' and '片源修复已恢复自动' or '片源修复'
+        if s.block then say('修复','修复未开启',s.block,'off')
+        else say('修复',title .. (plan.repair and ' · 开启' or ' · 关闭'),detail,plan.repair and 'on' or 'off') end
     elseif action == 'deband' or action == 'chroma' then
         if plan.ai or plan.vpp then return unavailable('独立视频处理正在接管此项') end
         if action == 'deband' then

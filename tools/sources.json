@@ -21,6 +21,11 @@
   },
   {
     "type": "shader",
+    "url": "https://github.com/igv/FSRCNN-TensorFlow/releases/download/1.1/FSRCNNX_x2_8-0-4-1.glsl",
+    "sha256": "e800dbc5c1c95185cc82216c597724533ff5f2880179f256eef600f03e8dc2ae"
+  },
+  {
+    "type": "shader",
     "url": "https://raw.githubusercontent.com/bjin/mpv-prescalers/b3f0a59d68f33b7162051ea5970a5169558f0ea2/nnedi3-nns32-win8x4.hook",
     "sha256": "a0d5e3a82394715c3961598ea90f62518959ec3f836e7ba62558a3196ef1bb0b"
   },
@@ -73,6 +78,11 @@
     "type": "ai-rife",
     "url": "https://github.com/the-database/mpv-AnimeJaNai/releases/download/3.13.0/component-rife.7z",
     "sha256": "9db22144e4ca1a60695dfdf34205e5773b6461481e006f1401860deb5d2b8c88"
+  },
+  {
+    "type": "shader",
+    "url": "https://raw.githubusercontent.com/Artoriuz/ArtCNN/0837e5326e710f49e2ab0a8d995da0708047442e/GLSL/ArtCNN_C4F16_DN.glsl",
+    "sha256": "047f33cd43ca3751b00c7c81206e076ac921c1fbc06d49f23010a0b428271acf"
   },
   {
     "type": "ai-span",

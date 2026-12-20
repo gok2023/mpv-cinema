@@ -16,6 +16,7 @@
 !/portable_config/cinema/
 /portable_config/cinema/*
 !/portable_config/cinema/renderer.lua
+!/portable_config/cinema/repair.glsl
 !/portable_config/cinema/panel.lua
 !/portable_config/cinema/board.lua
 !/portable_config/cinema/guard.lua
@@ -36,5 +37,7 @@
 !/docs/rendering.md
 !/docs/research.md
 !/docs/picture.webp
+!/docs/repair.webp
+!/docs/restoration.webp
 !/docs/sr-off.webp
 !/docs/sr-on.webp

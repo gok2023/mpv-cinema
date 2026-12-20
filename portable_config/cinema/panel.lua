@@ -4,6 +4,7 @@ local panel = {}
 local plan, act, current, box, page, idx, message, timeout
 local shortcuts = {}
 local chroma_names = {auto='自动',cfl='CfL',krig='Krig',lite='CfL Lite',native='EWA'}
+local repair_names = {auto='自动',off='已关闭',on='已开启'}
 local type_names = {auto='自动识别', film='电影与剧集', anime='动漫'}
 local function rate(x)
     return x and x > 0 and ('%.3f'):format(x):gsub('0+$',''):gsub('%.$','') or '—'
@@ -69,9 +70,10 @@ local function model(id,p)
         elseif p.rife_ready and not lock then detail='可选 RIFE  ·  '..rate(p.fps)..' → '..rate(p.fps*2)..' fps' end
         link('动态处理',detail,'motion',m,p.ai=='rife' or p.smooth)
         local tuning = p.chroma .. '  ·  ' .. (p.deband and '去色带开' or '去色带关')
-        if p.interlaced then tuning=tuning..(deint and '  ·  反交错' or '  ·  隔行') end
+        if p.repair then tuning=tuning..'  ·  局部修复' end
+        if p.interlaced then tuning=tuning..(p.fields and '  ·  已反交错' or '  ·  隔行') end
         link('画质细调',tuning,'tune',
-            (p.manual_band or p.preferred~='auto' or p.rtx_request or not deint) and '自定义' or '自动')
+            (p.repair_mode~='auto' or p.manual_band or p.preferred~='auto' or p.rtx_request or not deint) and '自定义' or '自动')
         row(p.compare and '恢复已选画质' or '原片对照',p.compare and '还原刚才的超分和动态设置' or
             '暂时关闭增强，再按一次恢复','compare',nil,'F2',p.compare)
         row('播放信息','查看解码、输出、帧耗时和丢帧','info',nil,'F9')
@@ -91,17 +93,24 @@ local function model(id,p)
         row(p.sr=='off' and '超分已关闭' or '关闭超分',p.sr=='off'
             and '再次选择即可恢复之前的超分设置' or '保留基本缩放、色度和补帧',
             'scale','toggle','Ctrl+F6',p.sr=='off')
+        if p.field_request then
+            local scan = p.fields and ('已反交错  ·  '..rate(p.fps*2)..' fps  ·  '..p.scaler) or p.field_note
+            header('超分与缩放',scan,'main')
+            row('细节放大 · FSRCNNX 16','保留反交错，手动提高放大规格','scale','web','F6',p.sr=='web')
+            return data
+        end
         if gate then
-            local detail = capped or (p.interlaced and '先做反交错，跳过额外超分')
+            local detail = capped or p.field_note
                 or ((v.w or 0)>1920 or (v.h or 0)>1088) and '高分辨率片源保留原始细节'
                 or '建议放大窗口或全屏，双轴至少放大 1.45×'
             row('手动超分待用',nil,nil,nil,nil,false,detail)
             return data
         end
+        row('柔和放大 · NNEDI3','按方向插值，减少压缩纹理被放大','scale','film',nil,p.sr=='film',gate)
         row('中性放大 · ArtCNN','重建细线，保留原有笔触','scale','art',nil,p.sr=='art',gate)
         row('动漫超分 · AnimeJaNai','先放大到 1440p，再适配显示区域','scale','span','Ctrl+F4',p.sr=='span',span)
         row('柔和修复 · Anime4K','限制亮边，适合低清或压缩明显的动画','scale','lines','F5',p.sr=='lines',gate)
-        row('细节放大 · FSRCNNX','适合需要补充纹理的低分辨率片源','scale','web','F6',p.sr=='web',gate)
+        row('细节放大 · FSRCNNX','适合清晰的电影、动画和高清原盘','scale','web','F6',p.sr=='web',gate)
         row('视频超分 · RTX','由 NVIDIA 驱动处理，请在驱动中启用','scale','rtx','F7',p.sr=='rtx',
             gate or limited(not p.available_rtx,'需要原生 D3D11 硬解'))
     elseif id=='motion' then
@@ -116,13 +125,28 @@ local function model(id,p)
     elseif id=='tune' then
         header('画质细调','修改仅对本集生效，其他处理继续自动匹配','main')
         local dedicated = limited(p.ai or p.vpp,'当前由独立滤镜处理')
+        local repair_lock = dedicated or limited(not p.repairable,'适合 32 fps 以内、至多 1080p 的 8 位逐行 SDR')
+        local status = repair_names[p.repair_mode]
+        if p.repair_mode=='auto' then status = p.repair and '自动 · 开启' or '自动 · 关闭' end
+        link('片源修复',p.repair and '按区域减弱噪点与块边界，保护轮廓' or '保留颗粒与细节，启用时按区域判断',
+            'repair',status,p.repair,repair_lock)
         link('色度重建',p.chroma,'chroma',chroma_names[p.preferred],false,dedicated)
-        row('轻度去色带',p.manual_band and '本集自定义，可能影响颗粒' or '仅在低码率 8 位片源放大时自动开启',
+        row('轻度去色带',p.manual_band and '本集自定义，可能影响颗粒' or '低码率 8 位画面原尺寸或放大时按需启用',
             'deband',nil,'F10',p.deband,dedicated)
         row('恢复自动去色带','按编码、码率和位深决定是否处理','deband','auto','Ctrl+F10',not p.manual_band,dedicated)
-        row('自动反交错','只对带隔行标记的画面生效','deint',nil,'Ctrl+D',deint)
+        local scan = p.fields and ('已将隔行视频转为 '..rate(p.fps*2)..' fps 逐行画面')
+            or (p.interlaced and (deint and '正在确认输出场率' or '已关闭 · 隔行画面可能出现梳齿') or '当前是逐行画面，无需反交错')
+        row('自动反交错',scan,'deint',nil,'Ctrl+D',deint)
         row('RTX 视频 HDR','转换 SDR 明暗与色彩，可能改变原片风格','rtx_hdr',nil,'Ctrl+F7',p.active=='rtxhdr',
             limited(p.ai,'请先关闭独立 AI 滤镜') or limited(not p.hdr_available,'需要 BT.709、D3D11 硬解和 PQ 输出'))
+    elseif id=='repair' then
+        header('片源修复','仅本集  ·  不改变补帧、色度重建和去色带开关','tune')
+        row('自动匹配','压缩明显或低清时按区域修复，原盘保留颗粒',
+            'repair','auto',nil,p.repair_mode=='auto')
+        row('关闭修复','保留原始纹理，自动放大器跳过降噪模型',
+            'repair','off',nil,p.repair_mode=='off')
+        row('开启局部修复','适合有噪点或方块的片源，可能减弱胶片颗粒',
+            'repair','on',nil,p.repair_mode=='on')
     elseif id=='chroma' then
         header('色度重建','重建子采样的色彩细节，4∶4∶4 片源自动跳过','tune')
         for _,item in ipairs({
@@ -163,7 +187,7 @@ local function show(id,child)
     current,idx = id,1
     page = model(id,plan)
     for i,v in ipairs(page.items) do
-        if (child and v.page==child) or (not child and id~='main' and v.active) then idx=i break end
+        if (child and v.page==child) or (not child and id~='main' and id~='tune' and v.active) then idx=i break end
     end
     mp.set_property('user-data/cinema-menu',id)
     draw()

@@ -32,6 +32,31 @@ local function timing()
     return ns / 1e6, table.concat(names, ' ')
 end
 
+-- Only inspect draw passes while the information panel is open. The selected
+-- filename alone does not prove that libplacebo ran a shader at this size.
+local function scale_label(p, passes)
+    if p.sr_state ~= 'on' then
+        return ({off='超分关闭',waiting='超分待用',compare='原片对照'})[p.sr_state] or '缩放'
+    end
+    if p.vpp then return '驱动请求' end
+    local active
+    if p.active == 'span' then
+        active = get('video-out-params/w')==2560 and get('video-out-params/h')==1440
+    else
+        local needles = {
+            web='aggregation', compact='aggregation', film='NNEDI3 (combine_x',
+            lite='RAVU-Lite-AR (step2', denoise='ArtCNN C4F16 DN (Depth-To-Space)',
+            art='ArtCNN C4F16 (Depth-To-Space)', anime='Upscale-CNN-x2-',
+            lines='Upscale-CNN-x2-', animation_dn='Upscale-Denoise-CNN-x2-'
+        }
+        local needle = needles[p.spatial]
+        active = needle and passes:find(needle,1,true)
+        if active and needle=='aggregation' then active=passes:find('feature map 1',1,true) end
+        if active and needle:find('Upscale',1,true) then active=passes:find('Depth-to-Space',1,true) end
+    end
+    return active and '超分生效' or '超分待核'
+end
+
 local function draw()
     if not visible then return end
     local w, h = mp.get_osd_size()
@@ -83,13 +108,18 @@ local function draw()
     local audio = get('audio-params', {})
     local audio_fmt = (get('audio-codec-name') or '—'):upper()
     local ao = get('current-ao', '')
-    local deint = p.interlaced and (get('deinterlace') == false and '隔行' or '反交错') or '逐行'
+    local deint = p.fields and '已反交错' or (p.interlaced and (p.deint and '确认场率' or '隔行') or '逐行')
     local motion = p.smooth and '动态平滑' or '原始帧率'
-    if deint == '反交错' then motion = rate(fps_out > 0 and fps_out or p.rate, ' fps') end
+    if p.fields then motion = rate(fps_out > 0 and fps_out or p.rate, ' fps') end
     if p.ai == 'rife' then
         motion = fps_out > fps * 1.7 and rate(fps_out, ' fps') or '补帧启动中'
     end
     local band = p.auto_deband and '自动去色带' or (p.deband and '轻去色带' or '去色带关')
+    if p.repair then
+        local ran = passes:find('Cinema / texture-aware luma',1,true)
+            and passes:find('Cinema / texture-aware chroma',1,true)
+        band = ran and (p.deband and '修复 + 去色带' or '局部修复') or '修复待核'
+    end
     local badge = p.protected and '保护' or (p.compare and '对照' or
         ((p.selected=='auto' and '自动 · ' or '指定 · ') .. p.content))
 
@@ -116,13 +146,12 @@ local function draw()
     if p.protected then
         source = p.source_hdr and 'BT.2020 / PQ   →   BT.2020 / PQ' or (color(v) .. '  →  ' .. color(target))
     elseif p.average > 0 then
-        local via = p.origin == 'track' and '视频轨' or '整片估算'
+        local via = p.origin == 'track' and '视频轨' or (p.origin == 'estimate' and '估算' or '整片估算')
         source = ('%s   ·   %s %.1f Mb/s'):format(source,via,p.average/1e6)
     end
     row(296, p.protected and '色彩路径' or '片源判断', source)
     local zoom = p.phase == '点对点' and '1:1' or ('%.2f×'):format(p.ratio)
-    local scale_label = ({on='超分开启',off='超分关闭',waiting='超分待用'})[p.sr_state] or '缩放'
-    row(338, scale_label, p.phase .. ' ' .. zoom .. '   ·   ' .. p.scaler)
+    row(338, scale_label(p,passes), p.phase .. ' ' .. zoom .. '   ·   ' .. p.scaler)
     if p.source_hdr then
         local function level(k)
             local x = target[k]
