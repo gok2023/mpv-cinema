@@ -72,11 +72,12 @@ function board.draw(page,idx,message)
     local c = canvas(overlay)
     if not c then return end
     local count = #page.items
-    local row = math.min(91,math.floor(708/count))
-    local height = 196 + count*row
+    local extra = page.status and 62 or 0
+    local row = math.min(91,math.floor((708-extra)/count))
+    local height = 196 + extra + count*row
     local x = c.w - W - math.min(42, math.floor(c.w*0.04))
     local y = math.floor((c.h-height)/2)
-    local top = y+121
+    local top = y+121+extra
     local B,T = c.box,c.text
     base(c,x,y,W,height)
     if page.parent then c.arrow(x+31,y+32,-1,gold)
@@ -90,8 +91,17 @@ function board.draw(page,idx,message)
     T(x+(page.parent and 58 or 74),y+41,page.title,31,ink,true)
     B(x+W-68,y+22,40,38,11,focus)
     T(x+W-48,y+40,'×',30,pale,false,5)
-    T(x+31,y+87,page.desc,21,pale,false,4,510)
-    B(x+28,y+112,W-56,1,0,line)
+    if page.status then
+        local tone = page.caution and gold or mint
+        T(x+W-86,y+41,page.format,20,pale,false,6,255)
+        B(x+22,y+74,W-44,93,13,'392921')
+        B(x+39,y+96,12,12,6,tone)
+        T(x+64,y+102,page.status,24,tone,true,4,454)
+        T(x+39,y+138,page.desc,20,ink,false,4,493)
+    else
+        T(x+31,y+87,page.desc,21,pale,false,4,510)
+        B(x+28,y+112,W-56,1,0,line)
+    end
     for i,v in ipairs(page.items) do
         local y0,hot = top+(i-1)*row, i==idx
         local accent = v.disabled and dim or (hot and gold or ink)

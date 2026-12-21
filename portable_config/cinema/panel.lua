@@ -10,6 +10,12 @@ local function rate(x)
     return x and x > 0 and ('%.3f'):format(x):gsub('0+$',''):gsub('%.$','') or '—'
 end
 
+local function size(w,h,fields)
+    if w==3840 and h==2160 then return '4K' end
+    if w*9==h*16 then return h .. (fields and 'i' or 'p') end
+    return ('%d×%d'):format(w,h)
+end
+
 local function model(id,p)
     local v = mp.get_property_native('video-params',{})
     local deint = mp.get_property_native('deinterlace') ~= false
@@ -29,73 +35,73 @@ local function model(id,p)
         r.page,r.value,r.live = sub,value,live
     end
     local mode = p.selected == 'auto' and ('自动 · '..p.content) or type_names[p.selected]
-    local ai_limit = p.ai_limit or (not p.rife_ready and '未安装对应的本机引擎' or nil)
-    local format = ('%d × %d   ·   %s fps   ·   %s'):format(v.w or 0,v.h or 0,rate(p.fps),p.source)
+    local ai_limit = p.ai_limit or (not p.rife_ready and '请在 Lllllvlv 的播放器管理中安装 AI 组件' or nil)
     local function limited(test,text) if test then return text end end
     if id == 'main' then
-        header('画质与动态',format)
-        local why = p.marked and '片名或标签含动画标记，可手动指定' or '未发现动画标记，默认按电影与剧集处理'
-        link('内容类型',p.selected=='auto' and why or '仅当前窗口有效，关闭后自动复位','type',mode)
+        header('画质与动态',p.explain)
+        data.status = p.summary
+        data.caution = p.blocked or p.tier>0 and not p.restoring
+        data.format = size(v.w or 0,v.h or 0,p.interlaced)
+        if p.phase~='点对点' then data.format=data.format..'  →  '..size(p.width,p.height) end
+        local why = p.selected=='auto' and '类型不对时，按 F3 选真人，F4 选动漫'
+            or '本次连播沿用这个选择，按 F1 恢复自动'
+        link('影片类型',why,'type',mode)
         if lock then
-            local tag = p.source_hdr and '保留 HDR10 静态亮度信息' or p.reason
-            row('播放信息',tag .. '  ·  ' .. p.phase,'info',nil,'F9')
-            row('画面保护中',nil,nil,nil,nil,false,'不叠加超分、去色带或补帧')
             if p.motion=='queue' then
-                row('关闭连播补帧','本集已跳过，未关闭则下一集继续判断','motion','original','Ctrl+F8')
+                row('关闭连播补帧','本集已跳过，下一集仍会自动判断','motion','original','Ctrl+F8')
             end
+            row('播放信息','查看片源、画面输出和播放状态','info',nil,'F9')
             return data
         end
-        local base = p.phase=='点对点' and '原生像素' or (p.phase..(' %.2f×'):format(p.ratio))
-        local output = p.scaler .. '  ·  ' .. base
-        if p.waiting_sr then output = '当前 ' .. p.scaler .. '  ·  指定方案待用' end
-        if p.tier > 0 then output = p.reason .. '  ·  ' .. p.scaler end
-        local label = p.sr=='auto' and '自动 · 已开启' or '手动 · 已开启'
-        if p.compare then label='对照中'
-        elseif p.sr_state=='off' then label='已关闭'
-        elseif p.sr_state=='waiting' then
-            label,output='已开启 · 待用',p.sr_detail
-        elseif p.tier > 0 then label='轻量 · 已开启'
-        elseif p.ai == 'rife' then label='随补帧 · 已开启'
-        elseif p.waiting_sr then label='自动 · 已开启'
-        elseif p.active == 'rtxhdr' then label='RTX HDR' end
-        link('超分与缩放',output,'scale',label,p.sr_state=='on')
-        local m = p.ai == 'rife' and 'AI 补帧 ×2' or (p.smooth and '时域混合' or '原始帧率')
-        local detail = '保持原作的运动节奏'
-        if p.ai == 'rife' then
-            detail = ('%s → %s fps  ·  %s'):format(rate(p.fps),rate(p.rate),p.model)
-            if p.motion == 'queue' then detail=detail..'  ·  连播' end
-        elseif p.smooth then detail='按显示刷新率混合相邻画面'
-        elseif p.motion == 'queue' then detail='连播补帧待用  ·  '..(ai_limit or p.reason)
-        elseif p.motion~='original' and not p.compare then detail=ai_limit or p.reason
-        elseif p.rife_ready and not lock then detail='可选 RIFE  ·  '..rate(p.fps)..' → '..rate(p.fps*2)..' fps' end
-        link('动态处理',detail,'motion',m,p.ai=='rife' or p.smooth)
-        local tuning = p.chroma .. '  ·  ' .. (p.deband and '去色带开' or '去色带关')
-        if p.repair then tuning=tuning..'  ·  局部修复' end
-        if p.interlaced then tuning=tuning..(p.fields and '  ·  已反交错' or '  ·  隔行') end
-        link('画质细调',tuning,'tune',
-            (p.repair_mode~='auto' or p.manual_band or p.preferred~='auto' or p.rtx_request or not deint) and '自定义' or '自动')
-        row(p.compare and '恢复已选画质' or '原片对照',p.compare and '还原刚才的超分和动态设置' or
+        local clarity = p.sr=='auto' and '自动增强' or '手动选择'
+        local detail = '按画面大小和播放流畅度自动调整'
+        if p.compare then clarity,detail='对照中','按 F2 回到之前的画质'
+        elseif p.sr_state=='off' then clarity,detail='已关闭','保留基础缩放，补帧设置不变'
+        elseif p.sr_state=='waiting' then clarity,detail='待用',p.sr_detail
+        elseif p.waiting_sr then clarity,detail='自动增强','指定方案暂不可用，当前已自动匹配'
+        elseif p.tier>0 then clarity='轻量增强'
+        elseif p.vpp then clarity='已请求驱动增强' end
+        link('画面清晰度',detail,'scale',clarity,p.sr_state=='on')
+        local motion = '原始帧率'
+        detail='保持原作节奏，喜欢更顺滑时可开启补帧'
+        if p.ai=='rife' then
+            motion = p.motion=='queue' and '连播补帧' or '本集补帧'
+            detail='运动更连贯，遇到快切时可能出现残影'
+        elseif p.smooth then motion,detail='轻柔平滑','减轻镜头横移时的抖动'
+        elseif p.motion=='queue' then motion,detail='连播待用','本集暂不补帧，下一集自动判断'
+        elseif p.motion~='original' and not p.compare then detail='当前条件不适合，已保留原始帧率' end
+        link('运动流畅度',detail,'motion',motion,p.ai=='rife' or p.smooth)
+        local custom = p.adjusted or p.repair_mode~='auto' or p.manual_band or p.preferred~='auto' or p.rtx_request or not deint
+        link('画质细调','调整画面修复、色彩细节和隔行处理','tune',custom and '自定义' or '自动')
+        row(p.compare and '恢复已选画质' or '原片对照',p.compare and '还原之前的画面与动态设置' or
             '暂时关闭增强，再按一次恢复','compare',nil,'F2',p.compare)
-        row('播放信息','查看解码、输出、帧耗时和丢帧','info',nil,'F9')
-        row('恢复自动画质','关闭补帧，清除自定义处理，保留内容类型','reset')
+        row('播放信息','查看实际处理、掉帧和缓冲','info',nil,'F9')
+        row('恢复自动画质','清除画面调整和补帧，保留影片类型','reset')
     elseif id=='type' then
-        header('内容类型','按类型自动选择处理，只在这个播放窗口内生效','main')
+        header('影片类型','只需选择类型，画质会跟随片源自动调整','main')
         row('自动识别','优先识别动画标签，其余按真人处理','type','auto','F1',p.selected=='auto')
         row('电影与剧集','优先保留真实纹理与胶片颗粒','type','film','F3',p.selected=='film')
         row('动漫','高清原盘保留笔触，压缩片源柔和修复','type','anime','F4',p.selected=='anime')
     elseif id=='scale' then
-        header('超分与缩放','仅本集  ·  '..p.scaler..'  ·  '..('%.2f×'):format(p.ratio),'main')
+        header('画面清晰度','本集设置，换集后重新自动匹配','main')
+        row('自动增强','画面放大时改善细节，卡顿时优先保证流畅','scale','auto',nil,p.sr=='auto')
+        row(p.sr=='off' and '恢复超分' or '关闭超分',p.sr=='off' and '恢复上次选择的放大方式' or
+            '只保留基础缩放，不影响补帧和其他处理','scale','toggle','Ctrl+F6',p.sr=='off')
+        local disabled
+        if p.ai=='rife' then disabled='补帧时自动搭配合适的放大方式'
+        elseif not p.enlarge and not p.field_request then
+            disabled=p.spatial=='zoom' and '当前为小幅放大，已自动匹配' or '需要合适的片源和更大的显示区域'
+        end
+        link('手动指定算法','只在希望改变画面风格时使用','models',nil,false,disabled)
+    elseif id=='models' then
+        header('手动指定算法','本集  ·  '..p.scaler..'  ·  '..('%.2f×'):format(p.ratio),'scale')
         local capped = limited(p.ai=='rife','AI 补帧正在使用匹配的轻量超分')
         local gate = capped or limited(not p.enlarge,'需要不超过 1080p 的逐行画面放大至少 1.45×')
         local span = capped or p.ai_limit or limited(not p.can_span,'需要 1280 × 720 逐行 SDR 并放大至少 1.45×')
-            or limited(not p.span_ready,'未安装 AnimeJaNai 本机引擎')
-        row('自动选档','依据片源、放大倍数和实时负载选择','scale','auto',nil,p.sr=='auto')
-        row(p.sr=='off' and '超分已关闭' or '关闭超分',p.sr=='off'
-            and '再次选择即可恢复之前的超分设置' or '保留基本缩放、色度和补帧',
-            'scale','toggle','Ctrl+F6',p.sr=='off')
+            or limited(not p.span_ready,'请在 Lllllvlv 的播放器管理中安装 AI 组件')
         if p.field_request then
             local scan = p.fields and ('已反交错  ·  '..rate(p.fps*2)..' fps  ·  '..p.scaler) or p.field_note
-            header('超分与缩放',scan,'main')
+            header('手动指定算法',scan,'scale')
             row('细节放大 · FSRCNNX 16','保留反交错，手动提高放大规格','scale','web','F6',p.sr=='web')
             return data
         end
@@ -114,14 +120,14 @@ local function model(id,p)
         row('视频超分 · RTX','由 NVIDIA 驱动处理，请在驱动中启用','scale','rtx','F7',p.sr=='rtx',
             gate or limited(not p.available_rtx,'需要原生 D3D11 硬解'))
     elseif id=='motion' then
-        header('动态处理','补帧可能改变运镜与动画节奏，快切处可能有伪影','main')
+        header('运动流畅度','默认保留原作节奏，补帧后快切处可能有残影','main')
         row('原始帧率','保留电影和动画原有的运动节奏','motion','original',nil,p.motion=='original')
-        row('时域混合','仅本集  ·  缓解横移抖动，可能略有重影','motion','mix','F8',p.motion=='mix',
-            limited(p.interlaced or p.fps<10 or p.fps*mp.get_property_number('speed',1)>65,'适合常规帧率逐行片源'))
-        row('AI 补帧 ×2',('仅本集  ·  %s → %s fps，自动匹配超分'):format(rate(p.fps),rate(p.fps*2)),
+        row('轻柔平滑','仅本集  ·  减轻镜头横移时的抖动','motion','mix','F8',p.motion=='mix',
+            limited(not p.can_mix,'当前片源或播放速度不适合此模式'))
+        row('本集补帧','让运动更连贯，自动搭配清晰度增强',
             'motion','rife','Ctrl+F8',p.motion=='rife',ai_limit)
-        row('本次连播 · 智能补帧','符合条件时自动使用 RIFE，HDR 或高帧率跳过',
-            'motion','queue',nil,p.motion=='queue',limited(not p.has_rife,'未安装 RIFE 本机引擎'))
+        row('本次连播 · 智能补帧','逐集判断是否适合补帧，不合适时自动跳过',
+            'motion','queue',nil,p.motion=='queue',limited(not p.has_rife,'请在 Lllllvlv 的播放器管理中安装 AI 组件'))
     elseif id=='tune' then
         header('画质细调','修改仅对本集生效，其他处理继续自动匹配','main')
         local dedicated = limited(p.ai or p.vpp,'当前由独立滤镜处理')

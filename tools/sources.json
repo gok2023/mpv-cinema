@@ -75,6 +75,11 @@
     "sha256": "6225c2362567f818cf6e67e66cd7125a32ec0ea727285643b1e5a377387c5b5f"
   },
   {
+    "type": "shader",
+    "url": "https://raw.githubusercontent.com/bjin/mpv-prescalers/b3f0a59d68f33b7162051ea5970a5169558f0ea2/gather/ravu-zoom-ar-r3.hook",
+    "sha256": "02efb7750b6ec36d596f87aa4faadd79761eb188aa017ffa6886c9e3ad3ff66b"
+  },
+  {
     "type": "ai-rife",
     "url": "https://github.com/the-database/mpv-AnimeJaNai/releases/download/3.13.0/component-rife.7z",
     "sha256": "9db22144e4ca1a60695dfdf34205e5773b6461481e006f1401860deb5d2b8c88"

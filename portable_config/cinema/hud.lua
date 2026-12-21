@@ -45,7 +45,7 @@ local function scale_label(p, passes)
     else
         local needles = {
             web='aggregation', compact='aggregation', film='NNEDI3 (combine_x',
-            lite='RAVU-Lite-AR (step2', denoise='ArtCNN C4F16 DN (Depth-To-Space)',
+            zoom='RAVU-Zoom-AR (luma, r3)', lite='RAVU-Lite-AR (step2', denoise='ArtCNN C4F16 DN (Depth-To-Space)',
             art='ArtCNN C4F16 (Depth-To-Space)', anime='Upscale-CNN-x2-',
             lines='Upscale-CNN-x2-', animation_dn='Upscale-Denoise-CNN-x2-'
         }
@@ -97,7 +97,7 @@ local function draw()
     local ms, passes = timing()
     local fps_out = get('estimated-vf-fps', 0) * get('speed', 1)
     local budget = 1000 / math.max(0.01, fps_out > 0 and fps_out or p.rate)
-    local valid = ms > 0 and budget < 10000
+    local valid = ms >= 0.05 and budget < 10000
     local ratio = valid and ms / budget or 0
     local tint = ratio > 0.9 and warn or (ratio > 0.7 and gold or mint)
     local pix = (v['hw-pixelformat'] or v.pixelformat or '—'):upper()
@@ -106,10 +106,16 @@ local function draw()
     local hw = decoder and decoder ~= 'no' and decoder:upper() or '软件解码'
     local bitrate = get('video-bitrate', 0)
     local audio = get('audio-params', {})
+    local output = get('audio-out-params', {})
+    local channels = audio['channel-count']
+    local out = output['channel-count'] or channels
+    local layout = channels and out~=channels and ('%d → %d 声道'):format(channels,out)
+        or (out and ('%d 声道'):format(out) or '—')
     local audio_fmt = (get('audio-codec-name') or '—'):upper()
     local ao = get('current-ao', '')
     local deint = p.fields and '已反交错' or (p.interlaced and (p.deint and '确认场率' or '隔行') or '逐行')
-    local motion = p.smooth and '动态平滑' or '原始帧率'
+    local synced = p.smooth and get('display-sync-active',false)
+    local motion = p.smooth and (synced and '轻柔平滑' or '等待显示同步') or '原始帧率'
     if p.fields then motion = rate(fps_out > 0 and fps_out or p.rate, ' fps') end
     if p.ai == 'rife' then
         motion = fps_out > fps * 1.7 and rate(fps_out, ' fps') or '补帧启动中'
@@ -141,7 +147,8 @@ local function draw()
     text(324, 188, color(target), 22, ink)
 
     text(30, 253, '画质匹配', 24, gold, true)
-    right(253, badge .. '  ·  ' .. p.reason, 21, p.tier > 0 and warn or muted)
+    local status = p.restoring and '试恢复中' or (p.restore_after and '流畅优先 · 待恢复' or p.reason)
+    right(253, badge .. '  ·  ' .. status, 21, p.restoring and mint or (p.tier > 0 and warn or muted))
     local source = p.source
     if p.protected then
         source = p.source_hdr and 'BT.2020 / PQ   →   BT.2020 / PQ' or (color(v) .. '  →  ' .. color(target))
@@ -172,8 +179,9 @@ local function draw()
     row(525, '输出', ('%s   ·   %s   ·   %s'):format(get('current-vo', '—'),
         (get('current-gpu-context') or '—'):upper(), target_fmt))
     if tone then right(525, tone, 20, muted) end
-    row(565, '音频', ao == '' and '—' or ('%s   ·   %d 声道   ·   %g kHz   ·   %s'):format(
-        compact(audio_fmt, 9), audio['channel-count'] or 0, (audio.samplerate or 0)/1000, ao:upper()))
+    local khz = (output.samplerate or audio.samplerate or 0)/1000
+    row(565, '音频', ao == '' and '—' or ('%s  ·  %s  ·  %g kHz  ·  %s'):format(
+        compact(audio_fmt, 8), layout, khz, ao:upper()))
 
     box(30, 596, 510, 1, 0, '554136')
     text(30, 631, p.ai and '渲染 · 不含推理' or (p.vpp and '渲染 · 不含 VPP' or 'GPU 新帧耗时'), 23, gold, true)
@@ -189,10 +197,13 @@ local function draw()
         {'音画偏差', sync and ('%.0f ms'):format(sync*1000) or '—'},
         {'缓冲', cache and ('%.1f s'):format(cache) or '—'}
     }
+    if synced then
+        metrics[4] = {'延迟 / 错时', ('%d / %d'):format(get('vo-delayed-frame-count',0), get('mistimed-frame-count',0))}
+    end
     for i, metric in ipairs(metrics) do
         local x = 30 + (i-1)*135
         text(x, 702, metric[1], 21, muted)
-        text(x, 738, metric[2], 27, ink, true, 4, 'Segoe UI')
+        text(x, 738, metric[2], #tostring(metric[2]) > 9 and 20 or 27, ink, true, 4, 'Segoe UI')
     end
     overlay.data = a.text
     overlay:update()

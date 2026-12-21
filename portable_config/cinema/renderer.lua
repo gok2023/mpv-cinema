@@ -88,7 +88,7 @@ local function classify(w, h, fps, fmt, track, disc, bdtag)
     return quality, bits, origin, preserve, kind, fullhd, eight and valid
 end
 
-local function make(v, s)
+local function make(v, s, provisional)
     local selected, tier, sr = s.mode, s.tier, s.sr
     local deint_active = get('deinterlace-active', false)
     local interlaced = deint_active or get('video-frame-info/interlaced', false)
@@ -148,6 +148,12 @@ local function make(v, s)
     local large = w > 1920 or h > 1088
     local twice = up and r >= 1.45 and not large
     p.enlarge = twice and not interlaced and rate >= 10 and rate <= 65
+    p.can_mix = not interlaced and fps >= 10 and rate >= 10 and rate <= 65
+    -- Fractional HD scaling (notably 1080p on a 1440p display). The zoom
+    -- shader draws directly at the target size. Keep 2x models separate.
+    p.can_zoom = s.ready.zoom and not large and not interlaced and w >= 1280
+        and r >= 1.25 and largest < 1.45 and not compressed and rate >= 10 and rate <= 32
+        and v.colormatrix == 'bt.709' and subsampled and true or false
     p.field_request = twice and interlaced and get('deinterlace') ~= false
         and fps*speed >= 5 and fps*speed <= 32.5
     p.field_sr = p.field_request and fields
@@ -178,14 +184,21 @@ local function make(v, s)
     if interlaced and not fields then
         return basic(get('deinterlace') == false and '反交错已关' or '等待场率确认')
     end
-    if tier >= 2 then return basic('负载保护 · 基础缩放') end
+    if tier >= 2 then
+        if not s.block then
+            p.economy = true
+            if up then p.scaler = '双线性' end
+            if subsampled then p.chroma = '双线性' end
+        end
+        return basic('负载保护 · 基础缩放')
+    end
     local want_rife = s.motion == 'rife' or s.motion == 'queue'
     local rife = want_rife and p.rife_key and s.ready[p.rife_key] and not s.block
     if rife then
         p.ai, p.engine, rate = 'rife', p.rife_key, rate * 2
         p.rate, p.model = rate, w == 1920 and 'RIFE 4.6' or 'RIFE 4.15 Lite'
     end
-    p.smooth = s.motion == 'mix' and tier < 2 and not interlaced and rate >= 10 and rate <= 65
+    p.smooth = s.motion == 'mix' and p.can_mix
     if not rife and tier == 0 and not s.block then
         if sr == 'span' and p.can_span and s.ready.span then
             p.ai, p.engine, p.active, p.chroma = 'span', 'span', 'span', '4∶4∶4 · 10 bit'
@@ -240,7 +253,9 @@ local function make(v, s)
                 else id = 'anime' end
             end
         elseif tier == 1 then
-            id = rate <= 32 and anime and not preserve and 'anime' or 'lite'
+            if rate <= 32 and anime and not preserve then id = 'anime'
+            elseif rate <= 32 and not compressed and not p.smooth then id = 'compact'
+            else id = 'lite' end
         elseif not auto then id = route
         elseif rate > 32 then
             id = anime and not preserve and 'anime' or (compressed and 'lite' or 'compact')
@@ -251,6 +266,8 @@ local function make(v, s)
         elseif compressed then
             id = quality == 'very-low' and p.repair and 'denoise' or 'film'
         else id = 'web' end
+    elseif p.can_zoom and route == 'auto' and tier == 0 and not rife and not p.smooth and not p.repair then
+        id = 'zoom'
     end
 
     -- At 160 Hz v-sync leaves 6.25 ms per refresh. Blend frames from a
@@ -276,6 +293,9 @@ local function make(v, s)
         if id == 'compact' then id = 'web' end
         light = false
     end
+    if provisional then
+        id, p.can_boost, p.boosted = 'lite', false, false
+    end
     local prefer_cfl = id ~= 'art' and id ~= 'lines' and id ~= 'clean'
     if sr == 'off' then id = 'clean' end
     local top = not paced and rate > 0 and (rate <= 25.1 or boosted)
@@ -296,6 +316,9 @@ local function make(v, s)
     elseif id == 'art' then
         file('ArtCNN_C4F16.glsl')
         p.scaler, p.reason = 'ArtCNN · C4F16', '中性放大'
+    elseif id == 'zoom' then
+        file('ravu-zoom-ar-r3.hook')
+        p.scaler, p.reason = 'RAVU Zoom · R3', '按显示尺寸放大'
     elseif id == 'lite' then
         file('ravu-lite-ar-r3.hook')
         p.scaler, p.reason = 'RAVU Lite · R3', fields and '反交错后放大' or '轻量放大'

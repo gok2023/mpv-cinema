@@ -8,17 +8,20 @@ local panel = dofile(mp.find_config_file('cinema/panel.lua'))
 local watch_load = dofile(mp.find_config_file('cinema/guard.lua'))
 local function get(k,d) return mp.get_property_native(k,d) end
 local function say(key,title,detail,state) panel.notify(key,title,detail or '',state) end
-local loaded, timer, verify, plan, settle, tip
+local loaded, timer, verify, plan, settle, prepare, tip
 local introduced = false
 local initial_deint = get('deinterlace', 'auto')
 local ready = {hd=ai.available('hd'), sd=ai.available('sd'), span=ai.available('span')}
+local zoom = utils.file_info(mp.command_native({'expand-path','~~/shaders/ravu-zoom-ar-r3.hook'}))
+ready.zoom = zoom and zoom.is_file and zoom.size > 0 or false
 local function fresh(mode, queue)
     return {mode=mode or 'auto', sr='auto', motion=queue and 'queue' or 'original',
-        tier=0, boost=false, repair='auto', chroma='auto', ready=ready}
+        tier=0, boost=false, repair='auto', chroma='auto', ready=ready, retries={}, colors={}}
 end
 local s = fresh()
 local function reset_load()
     s.tier, s.boost, s.block, s.no_raise = 0, false, nil, false
+    s.restoring, s.retries = false, {}
     settle()
 end
 
@@ -66,10 +69,35 @@ local function set_texture(p)
     else mp.set_property('glsl-shader-opts', '') end
 end
 
+-- Keep the launcher's values as the baseline. mpv restores file-local options
+-- on playlist transitions, even if we never see another frame from this file.
+local function set_colors(original)
+    for name, change in pairs(s.colors) do
+        local value = original and change.base or change.value
+        if get(name) ~= value then mp.set_property_number('file-local-options/'..name,value) end
+    end
+end
+
+-- Only sustained overload gets the cheapest scaler. A/B comparison,
+-- protected input and a successful recovery use the exact previous settings.
+local function economy(on)
+    if on and not s.scaling then
+        s.scaling = {scale=get('scale'),cscale=get('cscale')}
+    elseif not s.scaling then return end
+    for name, normal in pairs(s.scaling) do
+        local value = on and 'bilinear' or normal
+        if get(name) ~= value then mp.set_property('file-local-options/'..name,value) end
+    end
+    if not on then s.scaling = nil end
+end
+
 local function apply(p)
     local same_ai = p.ai and plan and p.ai == plan.ai and p.engine == plan.engine
     if not same_ai then ai.stop() end
     color_policy(p)
+    economy(p.economy)
+    p.adjusted = next(s.colors) ~= nil
+    if p.adjusted then set_colors(p.compare or p.protected or p.format_lock) end
     if p.repair or (plan and plan.repair) then set_texture(p) end
     local paths = {}
     for _, file in ipairs(p.files) do
@@ -125,9 +153,47 @@ local function scale_status(p)
     if p.interlaced and p.field_note and not p.field_sr then return 'waiting',p.field_note end
     if p.phase == '点对点' then return 'waiting','当前为原始尺寸，无需放大' end
     if p.phase == '缩小' then return 'waiting','画面正在缩小，无需放大' end
-    if p.ratio < 1.45 then return 'waiting',('当前 %.2f×，放大至少 1.45× 后生效'):format(p.ratio) end
+    if p.ratio < 1.45 then return 'waiting',('当前 %.2f×，自动使用基础缩放'):format(p.ratio) end
     if p.rate > 65 or p.rate < 10 then return 'waiting','当前帧率不适合额外放大' end
     return 'waiting','高分辨率画面保留原有细节'
+end
+
+-- Use one set of explanations for the quick controls and the detail view.
+-- Keep algorithm names in the advanced choices and F9 only.
+local function describe(p)
+    if p.protected then
+        return 'protected', '保留原片色彩', '不额外增亮、锐化或补帧，保留原有明暗层次'
+    elseif p.format_lock then
+        return 'protected', '保留原片', '当前画面仅做必要的显示适配'
+    elseif p.compare then
+        return 'compare', '正在看原片', '已暂停画质增强，再按 F2 恢复'
+    elseif p.blocked then
+        return 'blocked', '已切换到稳定方案', '已停用无法正常运行的处理，本集不再自动重试'
+    elseif p.restoring then
+        return 'restoring', '正在恢复细节', '播放已稳定，正在逐步恢复画质'
+    elseif p.tier > 0 then
+        local detail = p.restore_after and '近期播放不够流畅，稳定后会逐步恢复'
+            or '近期播放不够流畅，已减轻处理负担'
+        return 'limited', '优先保证流畅', detail
+    elseif p.warming then
+        return 'warming', '正在优化画质', '先用轻量方式播放，准备好后自动调整'
+    elseif p.boosted then
+        return 'boosted', '已提升清晰度', '播放稳定，已自动选用更精细的放大方式'
+    elseif p.repair then
+        return 'repair', '正在改善画面', '减轻噪点和压缩痕迹，尽量保留纹理'
+    elseif p.sr_state == 'on' then
+        if p.ai == 'rife' then return 'enhanced', '清晰度与流畅度兼顾', '已开启补帧，同时保留适合的画面增强' end
+        if p.fields then return 'enhanced', '正在改善运动画面', '先消除隔行梳齿，再放大画面细节' end
+        return 'enhanced', '正在增强清晰度', p.content == '动漫' and '放大画面，尽量保留线条和原有笔触'
+            or '放大画面，尽量保留自然纹理和细节'
+    elseif p.sr_state == 'off' then
+        return 'off', '超分已关闭', '只按窗口大小缩放，其他设置不变'
+    elseif p.phase == '缩小' then
+        return 'fit', '适应小窗口', '缩小画面时减少锯齿，放大窗口后自动重选'
+    elseif p.phase == '点对点' then
+        return 'fit', '原始尺寸', '片源已匹配显示尺寸，无需额外放大'
+    end
+    return 'fit', '自动适配画面', p.sr_detail
 end
 
 local function refresh()
@@ -136,6 +202,17 @@ local function refresh()
     if not v then return end
     local p = make_plan(v,s)
     if not p then return end
+    -- A cold NNEDI3 or ArtCNN can block the first few seconds of a film.
+    -- Use the live source and current options again after the cache is ready.
+    if not p.boosted and p.tier==0 and ((p.sr=='auto' and (p.spatial=='film' or p.spatial=='denoise'))
+        or (p.ai=='rife' and p.spatial=='art')) then
+        local ready_now = prepare(p, refresh)
+        if not ready_now then
+            p = make_plan(v,s,true)
+            p.warming = ready_now == nil
+            p.reason = p.warming and '准备画质中' or '轻量放大'
+        end
+    end
     local err = apply(p)
     if err then
         s.tier, s.block, s.no_raise = 2, err, true
@@ -162,20 +239,48 @@ local function refresh()
     p.rife_ready = p.rife_key and ready[p.rife_key] or false
     p.has_rife = ready.hd or ready.sd
     p.span_ready = p.can_span and ready.span or false
+    -- A prior failure must never restart an engine or driver enhancement.
+    -- Recovery can only restore normal automatic choices for this file.
+    p.blocked = s.block ~= nil
+    local automatic = (s.sr == 'auto' or s.sr == 'off') and not s.rtx_hdr
+        and (s.motion == 'original' or (s.motion == 'queue' and not p.rife_ready))
+        and s.chroma == 'auto' and s.repair ~= 'on' and s.deband ~= true
+        and not (p.protected or p.format_lock or p.compare or p.blocked or p.ai or p.vpp)
+    if automatic then
+        if s.restoring then p.restoring = true
+        elseif p.tier > 0 then
+            p.restore_after = 6 * 2 ^ (s.retries[p.tier] or 0)
+        end
+    end
+    p.adaptive, p.summary, p.explain = describe(p)
     plan = p
     mp.set_property_native('user-data/cinema', p)
     hud.update(p)
     panel.update(p)
 end
 
-settle = watch_load({
+settle, prepare = watch_load({
+    refresh = refresh,
     current = function() return loaded and plan end,
     confirmed = ai.confirmed,
+    candidate = function(level)
+        local v, trial = get('video-params'), {}
+        if not v then return end
+        for key, value in pairs(s) do trial[key] = value end
+        trial.boost = level
+        return make_plan(v, trial)
+    end,
     lower = function(p, invalid)
         s.boost, s.no_raise = false, true
         if p.boosted then
             refresh()
-            say('自动','已恢复稳定档',plan.scaler)
+            return
+        elseif p.restoring then
+            -- Back off separately for each transition, not for unrelated
+            -- files. Even after repeated contention, retry after a long calm.
+            s.restoring, s.tier = false, p.tier + 1
+            s.retries[s.tier] = math.min(3, (s.retries[s.tier] or 0) + 1)
+            refresh()
             return
         end
         if invalid then
@@ -190,7 +295,21 @@ settle = watch_load({
             s.tier = (p.vpp or p.tier > 0) and 2 or 1
         end
         refresh()
-        say('自动', plan.reason, (plan.ai == 'rife' and '保留补帧  ·  ' or '') .. plan.scaler)
+        -- Automatic spatial changes are intentionally quiet. Only interrupt
+        -- if a feature the user explicitly requested has stopped working.
+        if p.ai and not plan.ai then
+            say('自动',p.ai == 'rife' and '本集已停止补帧' or '已切回常规放大',plan.reason)
+        elseif p.vpp or (p.smooth and not plan.smooth) then
+            say('自动','已优先保证流畅','本集已暂时关闭高负载处理')
+        end
+    end,
+    restore = function()
+        s.tier, s.restoring = s.tier-1, true
+        refresh()
+    end,
+    confirm = function()
+        s.restoring = false
+        refresh()
     end,
     raise = function(level)
         s.boost, s.no_raise = level, true
@@ -204,7 +323,7 @@ local function schedule()
 end
 -- Observe scalar routing inputs only. Dynamic HDR metadata can change every
 -- frame and would continually postpone a debounced full video-params observer.
-for _, prop in ipairs({'osd-dimensions', 'hwdec-current', 'container-fps', 'video-params/w',
+for _, prop in ipairs({'osd-dimensions', 'display-fps', 'hwdec-current', 'container-fps', 'video-params/w',
         'video-params/h', 'video-params/crop-w', 'video-params/crop-h', 'video-params/rotate',
         'video-params/pixelformat', 'video-params/hw-pixelformat', 'video-params/primaries',
         'video-target-params/gamma', 'video-target-params/primaries', 'video-params/gamma', 'video-params/colormatrix', 'current-tracks/video/dolby-vision-profile',
@@ -241,7 +360,7 @@ mp.register_event('playback-restart',function()
         tip = nil
         if not plan or not loaded or plan.protected or plan.format_lock or get('pause')
             or get('user-data/uosc/menu/type') or hud.visible() then return end
-        say('P','画质与动态  ·  自动匹配'..plan.content,'F3 电影与剧集    F4 动漫    F9 播放信息')
+        say('P','画质已自动匹配 · '..plan.content,'按 P 调整画质或更改影片类型')
     end)
 end)
 local function dismiss_tip()
@@ -250,6 +369,8 @@ local function dismiss_tip()
 end
 mp.register_event('file-loaded', function()
     loaded = true
+    -- The uosc title bar has its own shortcut to the editable playlist.
+    mp.commandv('script-message-to','uosc','overwrite-binding','playlist','script-message-to cinema queue')
     settle()
     schedule()
 end)
@@ -274,10 +395,8 @@ local scales = {auto='自动匹配', off='关闭额外放大', art='ArtCNN', lin
 local chromas = {auto='自动匹配', cfl='CfL Prediction', krig='KrigBilateral', lite='CfL Lite', native='EWA Lanczos'}
 local motions = {original='原始帧率', mix='时域混合', rife='AI 补帧 ×2', queue='本次连播 · 智能补帧'}
 local function actual()
-    if plan.protected then return plan.reason end
-    if plan.compare then return '原片对照' end
-    local extra = plan.ai == 'rife' and '  ·  RIFE ×2' or (plan.smooth and '  ·  时域混合' or '')
-    return plan.scaler .. extra
+    local extra = plan.ai == 'rife' and '  ·  补帧中' or (plan.smooth and '  ·  轻柔平滑' or '')
+    return plan.summary .. extra
 end
 local function apply_choice(key,title,state)
     s.compare = false
@@ -321,10 +440,10 @@ local function motion_choice(value)
     s.motion = value
     apply_choice()
     if value=='original' then
-        local title = ({mix='时域混合已关闭',rife='AI 补帧已关闭',queue='连播补帧已关闭'})[previous]
+        local title = ({mix='轻柔平滑已关闭',rife='AI 补帧已关闭',queue='连播补帧已关闭'})[previous]
         say('动态',title or '原始帧率','保留原始帧率  ·  '..actual(),'off')
     elseif value=='mix' then
-        say('F8','时域混合已开启',actual(),'on')
+        say('F8','轻柔平滑已开启','缓解横移抖动，保留原有的播放速度','on')
     elseif s.block then
         say('AI','AI 补帧未开启',s.block,'off')
     elseif plan.ai == 'rife' then
@@ -340,14 +459,15 @@ local function unavailable(detail)
 end
 local function compared(p)
     local parts = {}
-    if p.sr_state == 'on' then parts[#parts+1] = p.scaler
-    elseif p.spatial == 'ssim' then parts[#parts+1] = 'kSSIM' end
+    if p.sr_state == 'on' then parts[#parts+1] = '超分'
+    elseif p.spatial == 'ssim' then parts[#parts+1] = '缩小优化' end
+    if p.adjusted then parts[#parts+1] = '调色' end
     if p.repair then parts[#parts+1] = '修复' end
     if p.deband then parts[#parts+1] = '去色带' end
     if p.ai == 'rife' then parts[#parts+1] = '补帧' end
     if p.smooth then parts[#parts+1] = '时域混合' end
     if p.active == 'rtxhdr' then parts[#parts+1] = 'RTX HDR' end
-    if #parts == 0 and #p.files > 0 then return '仅暂停 ' .. p.chroma .. ' 色度重建' end
+    if #parts == 0 and #p.files > 0 then return '暂停色彩细节增强' end
     if #parts == 0 then return '当前没有附加处理，画面相同' end
     return '暂停 ' .. table.concat(parts, ' / ')
 end
@@ -378,6 +498,8 @@ local function act(action, value)
         say('F2',s.compare and '原片对照 · 再按恢复' or '已恢复画质处理',
             s.compare and detail or actual(),s.compare and 'on' or 'off')
     elseif action == 'reset' then
+        set_colors(true)
+        economy(false)
         s = fresh(s.mode)
         mp.set_property_native('deinterlace', initial_deint)
         apply_choice('自动','已恢复自动画质与原始帧率')
@@ -414,8 +536,8 @@ local function act(action, value)
         if value == 'rife' and not plan.rife_ready then
             return say('AI','AI 补帧未开启',plan.ai_limit or '本机未安装对应的 RIFE 引擎','off')
         end
-        if value == 'mix' and (plan.interlaced or plan.fps*get('speed',1) > 65 or plan.fps < 10) then
-            return say('F8','时域混合未开启','需要常规帧率逐行片源','off')
+        if value == 'mix' and not plan.can_mix then
+            return say('F8','轻柔平滑未开启','当前片源或播放速度不适合此模式','off')
         end
         motion_choice(value)
     elseif action == 'rtx_hdr' then
@@ -481,6 +603,21 @@ mp.register_script_message('motion',function() act('motion',s.motion == 'mix' an
 mp.register_script_message('deband',function(arg) act('deband',arg) end)
 mp.register_script_message('deint',function() act('deint') end)
 mp.register_script_message('info',function() act('info') end)
+local adjustments = {contrast='对比度',brightness='亮度',gamma='伽马',saturation='饱和度'}
+mp.register_script_message('adjust',function(name,step)
+    dismiss_tip()
+    if not plan or not adjustments[name] or (step~='-1' and step~='1') then return end
+    if plan.protected or plan.format_lock or plan.compare then return unavailable(plan.summary) end
+    local current = get(name,0)
+    local change = s.colors[name] or {base=current}
+    change.value = math.max(-100, math.min(100, current+tonumber(step)))
+    if not mp.set_property_number('file-local-options/'..name,change.value) then
+        return unavailable('当前输出不支持该调整')
+    end
+    if change.value == change.base then s.colors[name] = nil else s.colors[name] = change end
+    refresh()
+    say('调色',('%s  %+g'):format(adjustments[name],change.value),'仅本集生效，按 F2 对照原片')
+end)
 mp.register_script_message('chroma',function(id)
     if id then act('chroma',id) else picture('chroma') end
 end)
@@ -489,6 +626,13 @@ local function menu(kind, title, items)
     mp.commandv('script-message-to', 'uosc', 'open-menu', utils.format_json({
         type='cinema-' .. kind, title=title, items=items
     }))
+end
+-- Only the Lllllvlv session owns an efp-UUID pipe. Keep mpv's native
+-- paste shortcut for standalone playback. Never publish the pipe name.
+if mp.get_property('input-ipc-server',''):match('efp%-%x+%-%x+%-%x+%-%x+%-%x+$') then
+    mp.add_key_binding('Ctrl+v','managed-queue',function()
+        say('选集','播放队列由 Lllllvlv 管理','按 L 选择已有剧集')
+    end)
 end
 -- Keep indexes owned by the caller. The regular playlist editor also
 -- permits reordering, deletion and copying private proxy URLs.

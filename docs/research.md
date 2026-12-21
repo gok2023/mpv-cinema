@@ -10,7 +10,7 @@
 
 | 项目 | 参考内容 | 本机采用方式 |
 | --- | --- | --- |
-| [mpv_PlayKit](https://github.com/hooke007/mpv_PlayKit) · 约 7.9k | [基础选项](https://github.com/hooke007/mpv_PlayKit/blob/master/portable_config/mpv.conf)和 [GLSL 教程](https://github.com/hooke007/mpv_PlayKit/wiki/4_GLSL) | 采用分层的亮度与色度重建，按需使用 CfL、Krig 和 kSSIM |
+| [mpv_PlayKit](https://github.com/hooke007/mpv_PlayKit) · 约 7.9k | [基础选项](https://github.com/hooke007/mpv_PlayKit/blob/lite/portable_config/mpv.conf)和 [GLSL 教程](https://github.com/hooke007/mpv_PlayKit/wiki/4_GLSL) | 采用分层的亮度与色度重建，按需使用 CfL、Krig 和 kSSIM |
 | [dyphire/mpv-config](https://github.com/dyphire/mpv-config) · 约 2k | 条件预设与硬解兼容性 | 用解码前后分开的属性判断片源，避免把推理尺寸再次放大 |
 | [mpv-AnimeJaNai](https://github.com/the-database/mpv-AnimeJaNai/releases/tag/3.13.0) · 约 840 | 动画模型与独立运行时 | 仅保留本机可实时运行的 720p SPAN。1080p 走实时着色器 |
 | [Zabooby](https://github.com/Zabooby/mpv-config) · 约 590、[akFace](https://github.com/akFace/mpv.config) · 约 560 | 自动反交错、按需选算法、菜单交互 | 分开处理 1080i 和 1080p，直接显示当前能用的设置 |
@@ -19,6 +19,27 @@
 | [mpv-Yaozhi](https://github.com/Yaozhil/mpv-Yaozhi) | 分开选择补帧与超分，兼顾实时性 | 先让出超分预算，再考虑退出 RIFE。不会为补帧把 4K HDR 降到 1080p |
 
 交互还参考了 [IINA 快速设置](https://github.com/iina/iina/blob/develop/iina/QuickSettingViewController.swift)与 [uosc 的控制接口](https://github.com/tomasklaen/uosc)。保留一套主控制栏，画质抽屉仅在打开时接管方向键和鼠标。快捷键消息用开关图形、状态文字与当前算法说明结果。关闭后归还控件。按键设置不落盘。
+
+## 2026 年 12 月 21 日补充验证
+
+- [PlayKit Lite 的按键](https://github.com/hooke007/mpv_PlayKit/blob/lite/portable_config/input_uosc.conf#L63-L65)把处理后的截图和原尺寸截图分开，Cinema 加入 Ctrl+Alt+P，保留原本的两个截图键。[字幕目录](https://github.com/hooke007/mpv_PlayKit/blob/lite/portable_config/mpv.conf)补充单数 `sub`。只接管可能绕过画面保护或队列控制的默认键。
+- 参考 [PlayKit 的条件预设](https://github.com/hooke007/mpv_PlayKit/blob/lite/portable_config/profiles.conf#L27-L39)、[dyphire 的播放策略](https://github.com/dyphire/mpv-config/blob/master/mpv.conf#L939-L968)和 [mpv-Yaozhi 的超分与补帧](https://github.com/Yaozhil/mpv-Yaozhi)。监视刷新率、有效播放速度，保留两个独立开关。高刷新率下选择较轻的放大器，默认保留原片帧率。
+- [classicjazz](https://github.com/classicjazz/mpv-config#upscaling-strategy) 为不适合整倍放大的片源引入任意倍率的 RAVU Zoom。Cinema 从 [bjin 的固定提交](https://github.com/bjin/mpv-prescalers/blob/b3f0a59d68f33b7162051ea5970a5169558f0ea2/gather/ravu-zoom-ar-r3.hook)取得同类算法，针对常见的 1080p → 1440p 重新选范围并测量。
+- [Nawid3333](https://github.com/Nawid3333/mpv-config#other-gpus-and-screens) 关注实际硬件、半帧时间预算和着色器预热。Cinema 用播放过程中的掉帧和余量决定是否恢复画质。重型自动方案和额外试升可以通过 [D3D11 无窗口输出](https://github.com/mpv-player/mpv/blob/afd386480c/DOCS/man/options.rst#L6496-L6502)与 [gpu-next 按需缓存](https://github.com/mpv-player/mpv/blob/afd386480c/video/out/gpu_next/video.c#L2182-L2215)提前准备。所有处理都在本机进行。
+
+### 1080p 放到 1440p
+
+沿用下文四个 [Xiph 测试序列](https://media.xiph.org/video/derf/)的 4K 首帧，用 spline 从原帧分别生成 1920×1080 输入和 2560×1440 参考。统一使用 BT.709 SDR、无抖动、高位深缩放截图。FFmpeg 转为有限范围 YUV444 后逐场景计算亮度指标，再取算术平均。
+
+| 方案 | SSIM Y | PSNR Y / dB |
+| --- | ---: | ---: |
+| EWA LanczosSharp + Krig | 0.970039 | 40.3992 |
+| RAVU Zoom AR R3 + CfL | 0.972672 | 40.6496 |
+| FSRCNNX 8 + CfL | 0.972492 | 40.6904 |
+| FSRCNNX 16 + CfL | 0.972061 | 40.7598 |
+| ArtCNN C4F16 + CfL | 0.972793 | 40.6370 |
+
+在这四张图上，RAVU Zoom 组合的两个指标逐张高于原方案。另用 1080p24 合成视频、D3D11 离屏输出做短时观察，本机两组新帧绘制均值之和分别约为 5.47 和 6.16 毫秒。选择它的理由是能直接匹配目标尺寸，在这次测试中兼顾了细节和开销。色度处理也有差别，四张静帧与单机短时测量无法代表所有运动镜头、片源和硬件。
 
 ## 近期讨论和验证
 
