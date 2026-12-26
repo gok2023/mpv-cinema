@@ -22,6 +22,34 @@ local function rate(n, suffix)
     if not n or n <= 0 then return '—' end
     return ('%.3f'):format(n):gsub('0+$', ''):gsub('%.$', '') .. suffix
 end
+local function audio_format()
+    local audio, output = get('audio-params', {}), get('audio-out-params', {})
+    local channels, out = audio['channel-count'], output['channel-count']
+    local layout = channels and out and out~=channels and ('%d → %d 声道'):format(channels,out)
+        or ((out or channels) and ('%d 声道'):format(out or channels) or '—')
+    local codec = get('audio-codec-name',''):upper()
+    codec = ({AC3='AC-3',EAC3='E-AC-3',TRUEHD='TrueHD'})[codec] or codec
+    return codec,layout,(output.samplerate or audio.samplerate or 0)/1000
+end
+
+-- Use decoded signal properties, never title keywords or filenames.
+function hud.format(p)
+    local v = get('video-params', {})
+    if not v.w or not v.h then return end
+    local size = ('%d×%d'):format(v.w,v.h)
+    if v.w*9==v.h*16 then size = v.h .. (p.interlaced and 'i' or 'p') end
+    local codec = get('video-format',''):upper()
+    local signal = p.protected and p.source or (v.gamma=='bt.1886' and 'SDR' or v.gamma)
+    local title = {size}
+    if signal then title[#title+1] = p.map_sdr and 'HDR10 → SDR' or signal end
+    if codec~='' then title[#title+1] = codec=='H264' and 'H.264' or compact(codec,10) end
+    local a, layout = audio_format()
+    local detail = {}
+    if p.fps>0 then detail[#detail+1] = rate(p.fps,' fps') end
+    if a~='' then detail[#detail+1] = compact(a,12)..'  '..layout end
+    detail[#detail+1] = 'P 调画质'
+    return table.concat(title,'  ·  '),table.concat(detail,'  ·  ')
+end
 local function timing()
     local ns, passes = 0, get('vo-passes', {}).fresh or {}
     local names = {}
@@ -105,13 +133,7 @@ local function draw()
     local decoder = get('hwdec-current')
     local hw = decoder and decoder ~= 'no' and decoder:upper() or '软件解码'
     local bitrate = get('video-bitrate', 0)
-    local audio = get('audio-params', {})
-    local output = get('audio-out-params', {})
-    local channels = audio['channel-count']
-    local out = output['channel-count'] or channels
-    local layout = channels and out~=channels and ('%d → %d 声道'):format(channels,out)
-        or (out and ('%d 声道'):format(out) or '—')
-    local audio_fmt = (get('audio-codec-name') or '—'):upper()
+    local audio_fmt, layout, khz = audio_format()
     local ao = get('current-ao', '')
     local deint = p.fields and '已反交错' or (p.interlaced and (p.deint and '确认场率' or '隔行') or '逐行')
     local synced = p.smooth and get('display-sync-active',false)
@@ -179,7 +201,6 @@ local function draw()
     row(525, '输出', ('%s   ·   %s   ·   %s'):format(get('current-vo', '—'),
         (get('current-gpu-context') or '—'):upper(), target_fmt))
     if tone then right(525, tone, 20, muted) end
-    local khz = (output.samplerate or audio.samplerate or 0)/1000
     row(565, '音频', ao == '' and '—' or ('%s  ·  %s  ·  %g kHz  ·  %s'):format(
         compact(audio_fmt, 8), layout, khz, ao:upper()))
 

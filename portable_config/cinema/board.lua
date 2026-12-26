@@ -115,6 +115,14 @@ function board.draw(page,idx,message)
         T(x+34,main_y,v.title,24,accent,hot or v.active,4,290)
         if v.note then T(x+34,center+17,v.note,20,muted,false,4,504) end
         local right=x+W-34
+        if v.number then
+            local fill = hot and '2D2015' or line
+            B(right-150,main_y-17,42,34,8,fill)
+            B(right-42,main_y-17,42,34,8,fill)
+            T(right-129,main_y,'−',25,accent,true,5)
+            T(right-75,main_y,v.number==0 and '0' or ('%+g'):format(v.number),22,accent,true,5)
+            T(right-21,main_y,'+',25,accent,true,5)
+        end
         if v.page then
             c.arrow(right-11,main_y-9,1,v.disabled and dim or (hot and gold or pale))
             right=right-29
@@ -135,7 +143,7 @@ function board.draw(page,idx,message)
     B(x+28,foot,W-56,1,0,line)
     if message then T(x+31,foot+28,message,20,gold,false,4,510)
     else
-        T(x+31,foot+28,'↑ ↓  选择       Enter  确认',20,pale)
+        T(x+31,foot+28,page.items[idx].number and '← →  调整       Enter  还原' or '↑ ↓  选择       Enter  确认',20,pale)
         T(x+W-31,foot+28,page.parent and 'Esc  返回' or 'Esc  关闭',20,pale,false,6)
     end
     c.show()

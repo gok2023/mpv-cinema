@@ -2,6 +2,7 @@ local mp = require 'mp'
 local board = dofile(mp.find_config_file('cinema/board.lua'))
 local panel = {}
 local plan, act, current, box, page, idx, message, timeout
+local format_notice = false
 local shortcuts = {}
 local chroma_names = {auto='自动',cfl='CfL',krig='Krig',lite='CfL Lite',native='EWA'}
 local repair_names = {auto='自动',off='已关闭',on='已开启'}
@@ -47,6 +48,12 @@ local function model(id,p)
             or '本次连播沿用这个选择，按 F1 恢复自动'
         link('影片类型',why,'type',mode)
         if lock then
+            if p.map_sdr then
+                link('HDR 转 SDR 映射','调整高光与暗部的呈现，仅本集有效','curve',p.curve_label,p.curve~='default')
+                if p.curve and p.curve~='default' then
+                    row(p.curve_compare and '恢复已选映射' or '对照原映射','切换播放器原有映射与本集选择','compare',nil,'F2',p.curve_compare)
+                end
+            end
             if p.motion=='queue' then
                 row('关闭连播补帧','本集已跳过，下一集仍会自动判断','motion','original','Ctrl+F8')
             end
@@ -72,11 +79,17 @@ local function model(id,p)
         elseif p.motion~='original' and not p.compare then detail='当前条件不适合，已保留原始帧率' end
         link('运动流畅度',detail,'motion',motion,p.ai=='rife' or p.smooth)
         local custom = p.adjusted or p.repair_mode~='auto' or p.manual_band or p.preferred~='auto' or p.rtx_request or not deint
-        link('画质细调','调整画面修复、色彩细节和隔行处理','tune',custom and '自定义' or '自动')
+        link('画质细调','调整明暗与色彩、片源修复和隔行处理','tune',custom and '自定义' or '自动')
         row(p.compare and '恢复已选画质' or '原片对照',p.compare and '还原之前的画面与动态设置' or
             '暂时关闭增强，再按一次恢复','compare',nil,'F2',p.compare)
         row('播放信息','查看实际处理、掉帧和缓冲','info',nil,'F9')
         row('恢复自动画质','清除画面调整和补帧，保留影片类型','reset')
+    elseif id=='curve' then
+        header('HDR 转 SDR 映射','不改变系统 HDR 开关，换集或切回 HDR 输出后还原','main')
+        row('跟随播放器','沿用启动时的映射方式，默认自动','curve','default',nil,p.curve=='default')
+        row('BT.2390','平滑过渡到高光，适合对照明亮区域','curve','bt.2390',nil,p.curve=='bt.2390')
+        row('BT.2446A','按标准曲线转换，适合母版正常的影片','curve','bt.2446a',nil,p.curve=='bt.2446a')
+        row('Hable','侧重暗部与高光细节，画面可能偏暗','curve','hable',nil,p.curve=='hable')
     elseif id=='type' then
         header('影片类型','只需选择类型，画质会跟随片源自动调整','main')
         row('自动识别','优先识别动画标签，其余按真人处理','type','auto','F1',p.selected=='auto')
@@ -130,6 +143,7 @@ local function model(id,p)
             'motion','queue',nil,p.motion=='queue',limited(not p.has_rife,'请在 Lllllvlv 的播放器管理中安装 AI 组件'))
     elseif id=='tune' then
         header('画质细调','修改仅对本集生效，其他处理继续自动匹配','main')
+        link('明暗与色彩','调整亮度、对比度、伽马与饱和度','colors',p.adjusted and '已调整' or '初始值',p.adjusted)
         local dedicated = limited(p.ai or p.vpp,'当前由独立滤镜处理')
         local repair_lock = dedicated or limited(not p.repairable,'适合 32 fps 以内、至多 1080p 的 8 位逐行 SDR')
         local status = repair_names[p.repair_mode]
@@ -145,6 +159,19 @@ local function model(id,p)
         row('自动反交错',scan,'deint',nil,'Ctrl+D',deint)
         row('RTX 视频 HDR','转换 SDR 明暗与色彩，可能改变原片风格','rtx_hdr',nil,'Ctrl+F7',p.active=='rtxhdr',
             limited(p.ai,'请先关闭独立 AI 滤镜') or limited(not p.hdr_available,'需要 BT.709、D3D11 硬解和 PQ 输出'))
+    elseif id=='colors' then
+        header('明暗与色彩',p.compare and '正在对照原片，按 F2 回到调整后的画面' or '本集有效  ·  左右调整，Enter 还原当前项','tune')
+        local function knob(name,title,note)
+            local v = row(title,note,'adjust',name,nil,false,limited(p.compare,'对照中，按 F2 恢复调整'))
+            v.number = mp.get_property_number(name,0)
+        end
+        knob('brightness','亮度','整体变暗或变亮，过高可能让黑色发灰')
+        knob('contrast','对比度','调高可拉开明暗差距，过高可能丢失细节')
+        knob('gamma','伽马','调节中间亮度，适合微调阴影层次')
+        knob('saturation','饱和度','减弱或增强色彩，肤色过浓时可降低')
+        row(p.compare and '恢复已选画质' or '原片对照','切换全部画质增强与原片','compare',nil,'F2',p.compare)
+        row('只还原颜色','保留清晰度、修复与动态设置','reset_colors',nil,nil,false,
+            limited(p.compare,'对照中，按 F2 恢复调整') or limited(not p.adjusted,'当前已经是初始值'))
     elseif id=='repair' then
         header('片源修复','仅本集  ·  不改变补帧、色度重建和去色带开关','tune')
         row('自动匹配','压缩明显或低清时按区域修复，原盘保留颗粒',
@@ -174,6 +201,7 @@ local function draw()
 end
 local function clear_notice()
     if timeout then timeout:kill() timeout=nil end
+    format_notice=false
     message=nil
     board.dismiss()
 end
@@ -208,13 +236,14 @@ local function back()
     if page and page.parent then show(page.parent,current)
     else panel.close() end
 end
-local function choose()
+local function choose(step)
     if not page then return end
     local v=page.items[idx]
     if v.disabled then panel.notify('提示','暂不可用',v.disabled) return end
     if v.page then show(v.page) return end
+    if v.number then act(v.action,v.arg,step or 0) return end
     local child,parent=current,page.parent
-    if parent and current~='tune' then show(parent,child) end
+    if parent and current~='tune' and current~='colors' then show(parent,child) end
     act(v.action,v.arg)
 end
 local function hit(pos)
@@ -226,7 +255,17 @@ local function hit(pos)
         if page and page.parent and x<box.x+box.width-86 then return 'back' end
     end
     local index=math.floor((y-box.top)/box.row)+1
-    if index>=1 and index<=box.n then return index end
+    if index>=1 and index<=box.n then
+        if page.items[index].number then
+            local right = box.x+box.width-34
+            local center = box.top+(index-0.5)*box.row-14
+            if math.abs(y-center)>17 then return index,nil,true end
+            if x>=right-150 and x<=right-108 then return index,-1 end
+            if x>=right-42 and x<=right then return index,1 end
+            if x<right-108 or x>right-42 then return index,nil,true end
+        end
+        return index
+    end
 end
 local lastx,lasty
 local function hover(_,pos)
@@ -237,8 +276,10 @@ local function hover(_,pos)
     if type(item)=='number' and idx~=item then idx=item draw() end
 end
 local function click()
-    local item=hit(mp.get_property_native('mouse-pos'))
-    if type(item)=='number' then idx=item choose()
+    local item,step,focus=hit(mp.get_property_native('mouse-pos'))
+    if type(item)=='number' then
+        idx=item
+        if focus then draw() else choose(step) end
     elseif item=='back' then back()
     elseif item=='out' or item=='close' then panel.close() end
 end
@@ -254,15 +295,25 @@ local function capture()
     bind('WHEEL_DOWN',function() move(1) end)
     bind('ENTER',choose)
     bind('KP_ENTER',choose)
-    bind('RIGHT',choose)
+    bind('RIGHT',function() choose(1) end)
+    bind('LEFT',function()
+        if page and page.items[idx].number then choose(-1) else back() end
+    end)
     bind('MBTN_LEFT',click)
     bind('MBTN_LEFT_DBL',function() end)
-    for _,key in ipairs({'ESC','BS','LEFT','MBTN_RIGHT'}) do bind(key,back) end
+    for _,key in ipairs({'ESC','BS','MBTN_RIGHT'}) do bind(key,back) end
     local pos=mp.get_property_native('mouse-pos',{})
     lastx,lasty=pos.x,pos.y
     mp.observe_property('mouse-pos','native',hover)
 end
 local function uosc(elements) mp.commandv('script-message-to','uosc','disable-elements','cinema',elements) end
+function panel.format(title,detail)
+    local menu = mp.get_property('user-data/uosc/menu/type','')
+    if current or (timeout and not format_notice) or menu~='' then return false end
+    panel.notify('F9',title,detail)
+    format_notice=true
+    return true
+end
 function panel.close()
     clear_notice()
     if not current then return end
@@ -290,7 +341,8 @@ function panel.update(p)
     plan=p
     if not plan then panel.close()
     elseif current then
-        if (p.protected or p.format_lock) and current~='main' and current~='type' then show('main')
+        if current=='curve' and not p.map_sdr then show('main')
+        elseif (p.protected or p.format_lock) and current~='main' and current~='type' and current~='curve' then show('main')
         else draw() end
     end
 end

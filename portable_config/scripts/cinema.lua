@@ -9,7 +9,9 @@ local watch_load = dofile(mp.find_config_file('cinema/guard.lua'))
 local function get(k,d) return mp.get_property_native(k,d) end
 local function say(key,title,detail,state) panel.notify(key,title,detail or '',state) end
 local loaded, timer, verify, plan, settle, prepare, tip
-local introduced = false
+local options = {format_tip=true}
+require('mp.options').read_options(options, 'cinema')
+local introduced, previous_format, last_audio = false, nil, nil
 local initial_deint = get('deinterlace', 'auto')
 local ready = {hd=ai.available('hd'), sd=ai.available('sd'), span=ai.available('span')}
 local zoom = utils.file_info(mp.command_native({'expand-path','~~/shaders/ravu-zoom-ar-r3.hook'}))
@@ -38,6 +40,26 @@ local bands = {
     default = {1,32,16,12}, live = {1,20,12,3}, sd = {1,20,12,4}, animation = {1,28,16,6},
 }
 local source_mode = false
+local curves = {default='跟随播放器', ['bt.2390']='BT.2390', ['bt.2446a']='BT.2446A', hable='Hable'}
+-- Only override the curve during a confirmed HDR10 -> SDR conversion.
+-- Retire the choice when the display route changes, including mid-file.
+local function tone_policy(p)
+    local choice = s.curve
+    if choice then
+        local curve = p.map_sdr and choice.name~='default' and not choice.compare and choice.name or choice.base
+        if get('tone-mapping') ~= curve and not mp.set_property('file-local-options/tone-mapping',curve) then
+            s.curve = nil
+            p.curve_failed = true
+        end
+        if not p.map_sdr or choice.name == 'default' then s.curve = nil end
+    end
+    if p.map_sdr then
+        p.curve = s.curve and s.curve.name or 'default'
+        p.curve_compare = s.curve and s.curve.compare or false
+        p.curve_label = p.curve_compare and '对照中' or curves[p.curve]
+        p.reason = 'HDR10 → SDR · ' .. p.curve_label
+    end
+end
 local function color_policy(p)
     -- In a PQ -> PQ chain send the source mastering and light level metadata.
     -- No rolling peak estimate or extra perceptual gamut compression.
@@ -94,6 +116,7 @@ end
 local function apply(p)
     local same_ai = p.ai and plan and p.ai == plan.ai and p.engine == plan.engine
     if not same_ai then ai.stop() end
+    tone_policy(p)
     color_policy(p)
     economy(p.economy)
     p.adjusted = next(s.colors) ~= nil
@@ -161,7 +184,10 @@ end
 -- Use one set of explanations for the quick controls and the detail view.
 -- Keep algorithm names in the advanced choices and F9 only.
 local function describe(p)
-    if p.protected then
+    if p.map_sdr then
+        return 'protected', 'HDR10 转 SDR  ·  '..(p.curve_label or '跟随播放器'),
+            p.curve_compare and '正在使用原映射，按 F2 恢复选择' or '适配当前显示目标，保留 HDR 画面保护'
+    elseif p.protected then
         return 'protected', '保留原片色彩', '不额外增亮、锐化或补帧，保留原有明暗层次'
     elseif p.format_lock then
         return 'protected', '保留原片', '当前画面仅做必要的显示适配'
@@ -351,17 +377,28 @@ mp.add_periodic_timer(0.5,function()
     else misses = 0 end
 end)
 mp.register_event('playback-restart', schedule)
--- One unobtrusive keyboard hint per fresh player window. Do not compete with
--- a user action, a paused frame, native HDR, or a later episode's subtitles.
+-- Wait for real output. Keep identical episodes quiet and never cover a
+-- manual notification, a menu, or a paused frame with format information.
+local function show_format()
+    tip = nil
+    if not loaded or not plan or plan.format_lock or get('pause') or get('seeking')
+        or get('paused-for-cache') or hud.visible() then return end
+    local title,detail = hud.format(plan)
+    if not title or previous_format==title..detail then return end
+    if panel.format(title,detail) then previous_format = title..detail end
+end
 mp.register_event('playback-restart',function()
-    if introduced or not loaded then return end
+    if not options.format_tip or introduced or not loaded then return end
     introduced = true
-    tip = mp.add_timeout(1.35,function()
-        tip = nil
-        if not plan or not loaded or plan.protected or plan.format_lock or get('pause')
-            or get('user-data/uosc/menu/type') or hud.visible() then return end
-        say('P','画质已自动匹配 · '..plan.content,'按 P 调整画质或更改影片类型')
-    end)
+    tip = mp.add_timeout(1.35,show_format)
+end)
+mp.observe_property('aid','native',function(_,id)
+    if not options.format_tip or not loaded then return end
+    if last_audio and last_audio~=id and type(id)=='number' then
+        if tip then tip:kill() end
+        tip = mp.add_timeout(0.65,show_format)
+    end
+    last_audio=id
 end)
 local function dismiss_tip()
     introduced=true
@@ -369,6 +406,7 @@ local function dismiss_tip()
 end
 mp.register_event('file-loaded', function()
     loaded = true
+    introduced, last_audio = false, get('aid')
     -- The uosc title bar has its own shortcut to the editable playlist.
     mp.commandv('script-message-to','uosc','overwrite-binding','playlist','script-message-to cinema queue')
     settle()
@@ -471,7 +509,22 @@ local function compared(p)
     if #parts == 0 then return '当前没有附加处理，画面相同' end
     return '暂停 ' .. table.concat(parts, ' / ')
 end
-local function act(action, value)
+local adjustments = {contrast='对比度',brightness='亮度',gamma='伽马',saturation='饱和度'}
+local function adjust(name,step)
+    dismiss_tip()
+    if not plan or not adjustments[name] then return end
+    if plan.protected or plan.format_lock or plan.compare then return unavailable(plan.summary) end
+    local current = get(name,0)
+    local change = s.colors[name] or {base=current}
+    change.value = step==0 and change.base or math.max(-100,math.min(100,current+step))
+    if not mp.set_property_number('file-local-options/'..name,change.value) then
+        return unavailable('当前输出不支持该调整')
+    end
+    if change.value == change.base then s.colors[name] = nil else s.colors[name] = change end
+    refresh()
+    say('调色',('%s  %+g'):format(adjustments[name],change.value),'仅本集生效，按 F2 对照原片')
+end
+local function act(action, value, step)
     dismiss_tip()
     if action == 'info' then
         panel.close()
@@ -485,12 +538,31 @@ local function act(action, value)
         return
     end
     local cancel_queue = action == 'motion' and value == 'original' and s.motion == 'queue'
+    if plan.map_sdr and (action=='curve' or action=='compare') then
+        if action=='compare' then
+            if not s.curve then return unavailable('请先在 P 菜单选择 HDR 转 SDR 映射') end
+            s.curve.compare = not s.curve.compare
+        else
+            if not curves[value] then return end
+            s.curve = {base=s.curve and s.curve.base or get('tone-mapping','auto'), name=value}
+        end
+        refresh()
+        if plan.curve_failed or not plan.map_sdr then return unavailable('当前输出无法使用该映射') end
+        return say('HDR', plan.summary, plan.curve=='default' and '使用播放器原有的映射' or '按 F2 对照播放器原有的映射')
+    end
     if (plan.protected or plan.format_lock) and not cancel_queue then
         if action == 'scale' then return say('超分','超分未开启',plan.sr_detail,'off') end
         if action == 'motion' then return say('动态','动态增强未开启',plan.sr_detail,'off') end
         return unavailable(plan.reason)
     end
-    if action == 'compare' then
+    if action == 'adjust' then
+        adjust(value,step or 0)
+    elseif action == 'reset_colors' then
+        set_colors(true)
+        s.colors = {}
+        refresh()
+        say('调色','已恢复本集初始颜色','保留放大、修复和动态设置')
+    elseif action == 'compare' then
         local detail = compared(plan)
         s.compare = not s.compare
         settle()
@@ -603,20 +675,8 @@ mp.register_script_message('motion',function() act('motion',s.motion == 'mix' an
 mp.register_script_message('deband',function(arg) act('deband',arg) end)
 mp.register_script_message('deint',function() act('deint') end)
 mp.register_script_message('info',function() act('info') end)
-local adjustments = {contrast='对比度',brightness='亮度',gamma='伽马',saturation='饱和度'}
 mp.register_script_message('adjust',function(name,step)
-    dismiss_tip()
-    if not plan or not adjustments[name] or (step~='-1' and step~='1') then return end
-    if plan.protected or plan.format_lock or plan.compare then return unavailable(plan.summary) end
-    local current = get(name,0)
-    local change = s.colors[name] or {base=current}
-    change.value = math.max(-100, math.min(100, current+tonumber(step)))
-    if not mp.set_property_number('file-local-options/'..name,change.value) then
-        return unavailable('当前输出不支持该调整')
-    end
-    if change.value == change.base then s.colors[name] = nil else s.colors[name] = change end
-    refresh()
-    say('调色',('%s  %+g'):format(adjustments[name],change.value),'仅本集生效，按 F2 对照原片')
+    if step=='-1' or step=='1' then adjust(name,tonumber(step)) end
 end)
 mp.register_script_message('chroma',function(id)
     if id then act('chroma',id) else picture('chroma') end

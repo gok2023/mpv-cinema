@@ -135,10 +135,14 @@ local function make(v, s, provisional)
     local function basic(text) p.reason = text return p end
     if hdr then
         p.protected = true
-        p.source_hdr = v.gamma == 'pq' and v.primaries == 'bt.2020' and not dv
-            and get('video-target-params/gamma') == 'pq' and get('video-target-params/primaries') == 'bt.2020'
+        local target = get('video-target-params/gamma')
+        local pq = v.gamma == 'pq' and v.primaries == 'bt.2020' and not dv
+        local sdr = target=='bt.1886' or target=='srgb' or (target or ''):match('^gamma[12]%.%d$')
+        p.map_sdr = pq and sdr and get('current-vo')=='gpu-next' or false
+        p.source_hdr = pq and target == 'pq' and get('video-target-params/primaries') == 'bt.2020'
         p.source = dv and 'Dolby Vision' or (v.gamma == 'hlg' and 'HLG'
             or (v.gamma == 'pq' and v.primaries == 'bt.2020' and 'HDR10' or 'HDR / 广色域'))
+        if p.map_sdr then return basic('HDR10 → SDR') end
         return basic(p.source_hdr and 'HDR10 · 源元数据' or (p.source .. ' 保护'))
     end
     if rotated or v.colormatrix == 'rgb' or fmt:find('rgb') or fmt:find('gbr') or track.image then
